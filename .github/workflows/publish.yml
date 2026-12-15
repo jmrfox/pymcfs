@@ -63,7 +63,11 @@ jobs:
           with tarfile.open(sdist) as archive:
               names = archive.getnames()
           for required in ("pyproject.toml", "README.md", "LICENSE", "CHANGELOG.md", "tests"):
-              assert any(name.endswith("/" + required) or name.endswith("/" + required + "/") for name in names), required
+              if required == "tests":
+                  present = any("/tests/" in f"/{name}" for name in names)
+              else:
+                  present = any(name.endswith("/" + required) for name in names)
+              assert present, required
           PY
       - uses: actions/upload-artifact@v4
         with:
