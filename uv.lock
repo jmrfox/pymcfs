@@ -1794,7 +1794,7 @@ dependencies = [
 
 [package.optional-dependencies]
 cholmod = [
-    { name = "scikit-sparse" },
+    { name = "scikit-sparse", marker = "sys_platform != 'win32'" },
 ]
 embree = [
     { name = "embreex" },
@@ -1833,7 +1833,7 @@ requires-dist = [
     { name = "plotly", marker = "extra == 'viz'", specifier = ">=6.3.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.4.2" },
     { name = "rtree", specifier = ">=1.1" },
-    { name = "scikit-sparse", marker = "extra == 'cholmod'", specifier = ">=0.4" },
+    { name = "scikit-sparse", marker = "sys_platform != 'win32' and extra == 'cholmod'", specifier = ">=0.4" },
     { name = "scipy", specifier = ">=1.11.2" },
     { name = "trimesh", specifier = ">=4.0" },
 ]
