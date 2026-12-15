@@ -61,6 +61,7 @@ exclude = ["pymcfs/parity.py"]
 [tool.hatch.build.targets.sdist]
 only-include = [
     "pymcfs",
+    "tests",
     "CHANGELOG.md",
     "LICENSE",
     "README.md",

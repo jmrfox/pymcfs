@@ -47,6 +47,24 @@ jobs:
         run: uv build
       - name: Check package metadata
         run: uvx twine check --strict dist/*
+      - name: Test wheel installation
+        run: |
+          uv venv /tmp/pymcfs-wheel-test
+          uv pip install --python /tmp/pymcfs-wheel-test/bin/python dist/*.whl
+          /tmp/pymcfs-wheel-test/bin/python -c "import pymcfs; assert pymcfs.__version__"
+          /tmp/pymcfs-wheel-test/bin/pymcfs --version
+      - name: Test source archive contents
+        run: |
+          python - <<'PY'
+          import tarfile
+          from pathlib import Path
+
+          sdist = next(Path("dist").glob("*.tar.gz"))
+          with tarfile.open(sdist) as archive:
+              names = archive.getnames()
+          for required in ("pyproject.toml", "README.md", "LICENSE", "CHANGELOG.md", "tests"):
+              assert any(name.endswith("/" + required) or name.endswith("/" + required + "/") for name in names), required
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: dist

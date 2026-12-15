@@ -4,10 +4,9 @@
 
 Mean-curvature flow skeletonization (MCFS) of closed 3D triangle meshes in Python.
 Inspired by CGAL Triangulated Surface Mesh Skeletonization and Tagliasacchi et al.
-(SGP 2012). Import and call — there is no CLI.
+(SGP 2012). Use it as a Python library or from the `pymcfs` command line.
 
-**Version 0.1.0** — early preview for collaborators; API is mostly stable but not
-yet tagged v1.0.
+**Version 0.1.0** — early preview; the API may change before version 1.0.
 
 **Branches:** `main` is the full tree (including research/dev). The public
 `release` branch is auto-synced from `main` without those trees.
@@ -18,17 +17,17 @@ yet tagged v1.0.
 ## Install
 
 ```bash
-pip install .
-pip install ".[cholmod,viz]"   # recommended extras
+pip install pymcfs
+pip install "pymcfs[cholmod,viz]"   # recommended extras
 
 # or with uv in this repo:
-uv sync                     # core
-uv sync --extra cholmod     # recommended on Linux/WSL
-uv sync --extra viz         # plotly / matplotlib
-uv sync --group docs        # mkdocs + API autodoc
+uv sync                       # core
+uv sync --extra cholmod       # recommended on Linux/WSL
+uv sync --extra viz           # plotly / matplotlib
+uv sync --group docs          # mkdocs + API autodoc
 ```
 
-System dep for CHOLMOD: `sudo apt install libsuitesparse-dev`.
+System dependency for CHOLMOD: `sudo apt install libsuitesparse-dev`.
 
 ## Quick start
 
