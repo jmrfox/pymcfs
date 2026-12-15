@@ -294,12 +294,19 @@ class MeanCurvatureFlowSkeletonization:
     aborted_remesh_growth: bool = field(init=False, default=False, repr=False)
     stop_reason: str | None = field(init=False, default=None)
     _notes: list = field(init=False, default_factory=list, repr=False)
+    _medial_failed: bool = field(init=False, default=False, repr=False)
+    _inside_test_failures: int = field(init=False, default=0, repr=False)
 
     @property
     def converged(self) -> bool:
         """True if the last contraction run converged (see :attr:`stop_reason`)."""
         return self.stop_reason in ("converged", "empty")
     area_overshoot_seen: bool = field(init=False, default=False, repr=False)
+
+    @property
+    def _w_M(self) -> float:
+        """Medial weight in effect: ``medial_weight``, or 0 if the targets failed."""
+        return 0.0 if self._medial_failed else float(self.medial_weight)
 
     def __post_init__(self) -> None:
         if not isinstance(self.mesh, tm.Trimesh):
@@ -356,7 +363,12 @@ class MeanCurvatureFlowSkeletonization:
                 self.pole_valid = self._compute_pole_valid(self.poles)
                 self._pole_valid_dirty = False
                 n_valid = int(self.pole_valid.sum())
-                if self.gate_exterior_poles and n > 0 and n_valid < MIN_INSIDE_FRACTION * n:
+                if (
+                    self.gate_exterior_poles
+                    and n > 0
+                    and n_valid < MIN_INSIDE_FRACTION * n
+                    and not self._inside_test_failures  # already reported
+                ):
                     self._note(
                         f"only {n_valid} of {n} medial targets lie inside the mesh, so "
                         "the surface gets almost no pull toward its centre line and the "
@@ -376,9 +388,16 @@ class MeanCurvatureFlowSkeletonization:
                         n,
                     )
             except Exception as e:
-                self._log.warning("Voronoi poles failed (%s); setting medial_weight effective 0", e)
+                # medial_weight is the caller's setting: leave it, and switch
+                # the pull off through _medial_failed instead.
+                self._medial_failed = True
+                self._note(
+                    f"medial targets could not be computed ({type(e).__name__}: {e}); "
+                    "contracted without any pull toward the centre line, so the "
+                    "skeleton may be off-centre"
+                )
                 self.poles = self.V.copy()
-                self.medial_weight = 0.0
+                self.pole_valid = np.zeros(n, dtype=bool)
                 self._pole_valid_dirty = False
         else:
             self.poles = self.V.copy()
@@ -396,7 +415,7 @@ class MeanCurvatureFlowSkeletonization:
             self._area0,
             np.array2string(self._bbox0, precision=4),
             self.attraction_weight,
-            self.medial_weight,
+            self._w_M,
             bool(self.gate_exterior_poles),
             "cholmod" if self._use_cholmod else "superlu",
         )
@@ -447,8 +466,19 @@ class MeanCurvatureFlowSkeletonization:
                 return np.zeros(n, dtype=bool)
             return inside
         except Exception as e:
-            self._log.warning("pole inside-test failed (%s); treating all poles as valid", e)
-            return np.ones(n, dtype=bool)
+            # Unknown means "may be outside": give those targets no pull, the
+            # same as a target the test rejected. Treating them as inside would
+            # switch gating off exactly when it cannot be checked.
+            self._inside_test_failures += 1
+            if self._inside_test_failures == 1:
+                self._note(
+                    f"the inside test failed ({type(e).__name__}: {e}); medial "
+                    "targets it could not check were given no pull, so the "
+                    "skeleton may be off-centre"
+                )
+            else:
+                self._log.warning("pole inside-test failed again (%s)", e)
+            return np.zeros(n, dtype=bool)
 
     def _compute_pole_valid(self, poles: np.ndarray) -> np.ndarray:
         """Return pole validity mask used for medial-weight gating / diagnostics.
@@ -482,7 +512,7 @@ class MeanCurvatureFlowSkeletonization:
         out of sync or something explicitly marked them dirty.
         """
         n = self.V.shape[0]
-        if float(self.medial_weight) <= 0.0 or self.poles.shape[0] != n:
+        if self._w_M <= 0.0 or self.poles.shape[0] != n:
             self.pole_valid = np.zeros(n, dtype=bool)
             self._pole_valid_dirty = False
             return
@@ -499,7 +529,7 @@ class MeanCurvatureFlowSkeletonization:
         containment is not already known by index. One small batched test here
         replaces a whole-mesh ``contains`` call per remesh.
         """
-        if n_new <= 0 or float(self.medial_weight) <= 0.0:
+        if n_new <= 0 or self._w_M <= 0.0:
             return
         n = self.V.shape[0]
         if self.poles.shape[0] != n or self.pole_valid.shape[0] != n or n_new > n:
@@ -530,7 +560,7 @@ class MeanCurvatureFlowSkeletonization:
                 finite,
             )
         )
-        if float(self.medial_weight) > 0.0 and self.poles.shape[0] == n and n > 0:
+        if self._w_M > 0.0 and self.poles.shape[0] == n and n > 0:
             d = np.linalg.norm(self.V - self.poles, axis=1)
             valid = self.pole_valid if self.pole_valid.shape[0] == n else np.zeros(n, dtype=bool)
             msg += " pole_dist(mean/max)=%.4g/%.4g valid=%d/%d" % (
@@ -564,7 +594,7 @@ class MeanCurvatureFlowSkeletonization:
         n = self.V.shape[0]
         wL = np.full(n, float(self._w_L), dtype=float)
         wH = np.full(n, float(self.attraction_weight), dtype=float)
-        wM = np.full(n, float(self.medial_weight), dtype=float)
+        wM = np.full(n, self._w_M, dtype=float)
         wL[self._constraint_fixed] = 0.0
         wH[self._constraint_fixed] = 1.0 / max(self.pinned_attraction_floor, 1e-16)
         wM[self._constraint_fixed] = 0.0

@@ -147,6 +147,8 @@ def _cmd_skeletonize(args: argparse.Namespace) -> int:
             continue
         if not args.quiet:
             status = "converged" if skel.converged else f"stopped early ({skel.stop_reason})"
+            if skel.notes:
+                status += f", with {len(skel.notes)} problem(s) noted above"
             print(
                 f"{src} -> {out}: {len(skel.nodes)} nodes, {len(skel.edges)} edges, "
                 f"{status}, {time.monotonic() - t0:.1f} s"

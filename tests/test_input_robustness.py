@@ -149,3 +149,33 @@ def test_stl_with_a_hole_says_it_is_not_closed(tmp_path):
     # the message names instead of a confusing piece count.
     with pytest.raises(ValueError, match="3 open edges"):
         validate_mcfs_mesh(mesh)
+
+
+def _boom(*args, **kwargs):
+    raise RuntimeError("boom")
+
+
+def test_failed_medial_targets_warn_and_are_noted_without_changing_settings(monkeypatch):
+    import pymcfs.mcfs as mcfs
+
+    monkeypatch.setattr(mcfs, "compute_voronoi_poles", _boom)
+    with pytest.warns(RuntimeWarning, match="medial targets could not be computed"):
+        driver = mcfs.MeanCurvatureFlowSkeletonization(_jittered_cylinder(), medial_weight=5.0)
+    assert driver.medial_weight == 5.0  # the caller's setting is left alone
+    driver.contract_until_convergence()
+    skel = driver.convert_to_skeleton()
+    assert any("medial targets could not be computed" in n for n in skel.notes)
+
+
+def test_failed_inside_test_warns_and_drops_the_pull(monkeypatch):
+    import pymcfs.mcfs as mcfs
+
+    monkeypatch.setattr(mcfs, "points_inside_mesh", _boom)
+    with pytest.warns(RuntimeWarning, match="inside test failed"):
+        driver = mcfs.MeanCurvatureFlowSkeletonization(_jittered_cylinder())
+    # Targets of unknown position must not pull the surface (they may be outside).
+    assert not driver.pole_valid.any()
+    driver.contract_until_convergence()
+    skel = driver.convert_to_skeleton(prune_exterior=False, extend_tips=False)
+    notes = [n for n in skel.notes if "inside test failed" in n]
+    assert len(notes) == 1  # recorded once, however often it failed
