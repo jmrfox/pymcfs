@@ -8,7 +8,14 @@ meshes (especially TS biological surfaces). Users import and call, or use the
 Read the Docs. Tag `v1.0.0` when the remaining correctness gates below are
 signed off.
 
-Next: code review findings pending (see session).
+Code review (2026-12-15): done in the correctness and CLI cleanup:
+meshes far from the origin, inside-out meshes, STL input, `pymcfs` command
+error handling, warnings and `Skeleton.notes` for hidden fallbacks, and the
+matching tests. Still to do, in this order: speed up the point-in-mesh test
+(about 86% of run time) and share medial targets in `auto` / parameter search;
+tidy-up (unused code, duplicated refine pipeline, safer fallback medial
+target, `load_and_repair` on a copy, Ruff and Python 3.14 in CI); then API
+reshaping before 1.0 (fewer keyword options, one way to pass settings).
 
 ```bash
 uv sync --extra cholmod --group dev
