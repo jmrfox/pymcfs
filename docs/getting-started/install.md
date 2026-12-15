@@ -2,21 +2,23 @@
 
 ## Library install
 
-From a checkout of this repository:
+Install the latest release from PyPI:
 
 ```bash
-pip install .
-pip install ".[cholmod,viz]"   # recommended extras
+pip install pymcfs
+pip install "pymcfs[cholmod,viz]"   # recommended extras
 ```
 
-Or with [uv](https://docs.astral.sh/uv/) in the repo:
+For development from a checkout, use [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv sync                     # core
-uv sync --extra cholmod     # recommended on Linux/WSL
-uv sync --extra viz         # plotly / matplotlib
-uv sync --extra embree      # optional fast_gating
+uv sync                         # core
+uv sync --extra cholmod         # recommended on Linux/WSL
+uv sync --extra viz             # plotly / matplotlib
+uv sync --extra embree          # optional fast_gating
 ```
+
+To install from a local checkout instead, run `pip install .` there.
 
 Runtime dependencies: `numpy`, `scipy`, `trimesh`, `networkx`, `numba`, `rtree`.
 
@@ -26,7 +28,7 @@ Faster SPD solves for the contraction system (Linux/WSL):
 
 ```bash
 sudo apt install libsuitesparse-dev
-pip install ".[cholmod]"
+pip install "pymcfs[cholmod]"
 # or: uv sync --extra cholmod
 ```
 
@@ -42,9 +44,9 @@ Pass `use_cholmod=True|False|None` on `skeletonize` / `contract_mesh` / the driv
 
 | Extra | Install | Purpose |
 |-------|---------|---------|
-| `cholmod` | `pip install ".[cholmod]"` | SuiteSparse CHOLMOD via scikit-sparse |
-| `viz` | `pip install ".[viz]"` | plotly / matplotlib for plot helpers |
-| `embree` | `pip install ".[embree]"` | Fast pole gating with `fast_gating=True` |
+| `cholmod` | `pip install "pymcfs[cholmod]"` | SuiteSparse CHOLMOD via scikit-sparse |
+| `viz` | `pip install "pymcfs[viz]"` | plotly / matplotlib for plot helpers |
+| `embree` | `pip install "pymcfs[embree]"` | Fast pole gating with `fast_gating=True` |
 
 !!! warning "Embree / float32"
     Embree traces in single precision. Only enable `fast_gating=True` for

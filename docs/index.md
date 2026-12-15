@@ -4,7 +4,7 @@ Mean-curvature flow skeletonization (MCFS) of closed 3D triangle meshes in Pytho
 Inspired by [CGAL Triangulated Surface Mesh Skeletonization](https://doc.cgal.org/latest/Surface_mesh_skeletonization/)
 and Tagliasacchi et al. (SGP 2012).
 
-Import and call — there is no CLI.
+Use pymcfs as a Python library or from the `pymcfs` command line.
 
 ```python
 import trimesh as tm
