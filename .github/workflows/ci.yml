@@ -6,14 +6,57 @@ on:
 
 jobs:
   test:
+    name: test (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      # CHOLMOD (the optional fast solver) needs SuiteSparse headers, which are
+      # simple to install only on Linux; Windows and macOS test the default
+      # SuperLU solver that most users there will get.
+      - name: Install SuiteSparse (CHOLMOD headers)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsuitesparse-dev
+      - name: Sync (with CHOLMOD)
+        if: runner.os == 'Linux'
+        run: uv sync --extra cholmod --extra test
+      - name: Sync
+        if: runner.os != 'Linux'
+        run: uv sync --extra test
+      - name: Test
+        run: uv run python -m pytest -m "not e2e" -q
+      - name: Command-line smoke test
+        run: uv run pymcfs --version
+
+  # Install the oldest versions pyproject.toml allows for each direct
+  # dependency, so the lower bounds stay honest.
+  oldest-deps:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: Install SuiteSparse (CHOLMOD headers)
-        run: sudo apt-get update && sudo apt-get install -y libsuitesparse-dev
-      - name: Sync and test
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install oldest allowed versions
         run: |
-          uv sync --extra cholmod --group dev --group docs
-          uv run pytest -m "not e2e" -q
+          uv venv
+          uv pip install --resolution lowest-direct -e ".[test]"
+      - name: Test
+        run: .venv/bin/python -m pytest -m "not e2e" -q
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build docs (strict)
+        run: |
+          uv sync --group docs
           uv run mkdocs build --strict

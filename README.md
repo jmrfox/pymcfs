@@ -41,6 +41,14 @@ skel = skeletonize(mesh)                    # robust defaults
 skel.write_polylines("skeleton.polylines.txt")
 ```
 
+Or from the command line:
+
+```bash
+pymcfs check mesh.obj              # is it usable as input?
+pymcfs skeletonize mesh.obj        # writes mesh_skeleton.cg
+pymcfs skeletonize meshes/*.obj --output-dir skeletons/ --profile auto
+```
+
 Input meshes should be closed and watertight. Defaults already run a refine phase
 (prune exterior tips, short leaves, and thick hubs). Use `profile="auto"` to
 propose contraction weights from mesh shape.

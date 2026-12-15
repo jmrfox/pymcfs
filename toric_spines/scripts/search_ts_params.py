@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from pymcfs import analyze_skeleton, load_and_repair, propose_mcfs_params, search_mcfs_params
+from pymcfs import load_and_repair
+from pymcfs.experimental import analyze_skeleton, propose_mcfs_params, search_mcfs_params
 
 logger = logging.getLogger(__name__)
 

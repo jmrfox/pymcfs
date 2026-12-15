@@ -15,7 +15,8 @@ from pathlib import Path
 import numpy as np
 import trimesh as tm
 
-from pymcfs import MeshManager, analyze_skeleton, contract_mesh, load_and_repair, skeletonize
+from pymcfs import MeshManager, contract_mesh, load_and_repair, skeletonize
+from pymcfs.experimental import analyze_skeleton
 
 logger = logging.getLogger(__name__)
 

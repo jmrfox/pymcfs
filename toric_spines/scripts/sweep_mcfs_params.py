@@ -111,7 +111,7 @@ def _run_trial(
         )
     else:
         # Minimal empty report for reject scoring.
-        from pymcfs import SkeletonQualityReport
+        from pymcfs.experimental import SkeletonQualityReport
 
         report = SkeletonQualityReport(
             n_nodes=0,

@@ -51,3 +51,12 @@ pip install ".[viz]"
 fig = skel.plot_3d(mesh=mesh, autoshow=False)
 fig.show()
 ```
+
+## Why there is no SWC export
+
+SWC, the common format for neuron reconstructions, can only describe a tree:
+each point has exactly one parent. MCFS skeletons are general curve graphs and
+often contain loops (a torus gives a ring; a mesh with handles gives cycles),
+so they cannot be written as SWC without cutting loops somewhere arbitrary.
+Use `.cg` or polylines, or work with `skel.graph` (NetworkX) and choose where
+to break cycles for your own application.

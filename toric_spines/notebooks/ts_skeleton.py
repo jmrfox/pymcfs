@@ -247,7 +247,7 @@ fig_off
 
 # %%
 if USE_ORACLE:
-    from pymcfs import propose_mcfs_params
+    from pymcfs.experimental import propose_mcfs_params
 
     _proposed = propose_mcfs_params(mesh, branching=ORACLE_BRANCHING)
     ATTRACTION_WEIGHT, MEDIAL_WEIGHT = (

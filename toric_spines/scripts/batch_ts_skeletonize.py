@@ -548,7 +548,7 @@ def main() -> int:
     ap.add_argument(
         "--parameter-search",
         action="store_true",
-        help="Use pymcfs.search_mcfs_params (~4 contractions) instead of "
+        help="Use pymcfs.experimental.search_mcfs_params (~4 contractions) instead of "
         "oracle + sparse retry (default off)",
     )
     ap.add_argument(

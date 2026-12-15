@@ -1,5 +1,9 @@
 # Parameter proposals
 
+!!! warning "Experimental"
+    Parameter proposals (and `profile="auto"`) are experimental: they may change in any release before 1.0.
+    Import from `pymcfs.experimental`.
+
 `propose_mcfs_params(mesh)` suggests `(attraction_weight, medial_weight)` from
 mesh features. Used by `profile="auto"`.
 
@@ -31,7 +35,8 @@ volume branches.
 | `dense` | Slightly stronger medial | Higher ratio (still capped) |
 
 ```python
-from pymcfs import propose_mcfs_params, skeletonize
+from pymcfs import skeletonize
+from pymcfs.experimental import propose_mcfs_params
 
 params = propose_mcfs_params(mesh, branching="sparse")
 print(params.summary())
@@ -42,7 +47,7 @@ skel = skeletonize(mesh, profile="auto", branching="sparse")
 ## Inspect features
 
 ```python
-from pymcfs import mesh_mcfs_features
+from pymcfs.experimental import mesh_mcfs_features
 
 feats = mesh_mcfs_features(mesh)
 print(feats.summary())

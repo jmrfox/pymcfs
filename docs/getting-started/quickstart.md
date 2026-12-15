@@ -1,7 +1,8 @@
 # Quick start
 
 ```python
-from pymcfs import load_and_repair, skeletonize, analyze_skeleton
+from pymcfs import load_and_repair, skeletonize
+from pymcfs.experimental import analyze_skeleton  # quality report
 
 mesh = load_and_repair("mesh.obj")  # load + repair + validate
 skel = skeletonize(mesh)            # robust defaults
