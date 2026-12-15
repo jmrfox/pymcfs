@@ -267,6 +267,19 @@ def test_apply_collapse_local_pass_invariants_icosphere():
         assert brute == numba
 
 
+def _dist3(p, q) -> float:
+    """Distance computed exactly as the Numba kernel does.
+
+    np.linalg.norm may use a BLAS routine whose last-bit rounding depends on
+    the CPU; on symmetric meshes the two pole distances can tie, so a one-bit
+    difference would flip which pole is kept on some machines only.
+    """
+    dx = float(p[0]) - float(q[0])
+    dy = float(p[1]) - float(q[1])
+    dz = float(p[2]) - float(q[2])
+    return float(np.sqrt(dx * dx + dy * dy + dz * dz))
+
+
 def _collapse_reference(
     V: np.ndarray,
     F: np.ndarray,
@@ -307,14 +320,14 @@ def _collapse_reference(
                 continue
             if (a, b) not in edge_faces:
                 continue
-            if float(np.linalg.norm(V[a] - V[b])) >= min_edge_length:
+            if _dist3(V[a], V[b]) >= min_edge_length:
                 continue
             if not _link_condition_ok_py(a, b, neighbors, edge_faces, F):
                 continue
             keep, drop = int(b), int(a)
             mid = 0.5 * (V[a] + V[b])
             if poles is not None:
-                if np.linalg.norm(mid - poles[keep]) > np.linalg.norm(mid - poles[drop]):
+                if _dist3(mid, poles[keep]) > _dist3(mid, poles[drop]):
                     poles[keep] = poles[drop]
                     if pole_valid is not None:
                         pole_valid[keep] = pole_valid[drop]
