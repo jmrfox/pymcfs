@@ -306,6 +306,13 @@ class MeshManager:
                 load_kwargs["file_type"] = file_format
             mesh = trimesh.load(filepath, **load_kwargs)
 
+            no_triangles = (
+                "no triangles found; the file is empty or not in a mesh "
+                "format trimesh can read"
+            )
+            # Older trimesh returns an empty list or scene when nothing parses.
+            if isinstance(mesh, (list, tuple)) and len(mesh) == 0:
+                raise ValueError(no_triangles)
             # Ensure we have a single mesh
             if isinstance(mesh, trimesh.Scene):
                 # If it's a scene, try to get the first geometry
@@ -313,15 +320,12 @@ class MeshManager:
                 if geometries:
                     mesh = geometries[0]
                 else:
-                    raise ValueError("No geometry found in mesh scene")
+                    raise ValueError(no_triangles)
 
             if not isinstance(mesh, trimesh.Trimesh):
                 raise ValueError(f"Loaded object is not a mesh: {type(mesh)}")
             if len(mesh.faces) == 0 or len(mesh.vertices) == 0:
-                raise ValueError(
-                    "no triangles found; the file is empty or not in a mesh "
-                    "format trimesh can read"
-                )
+                raise ValueError(no_triangles)
             if not mesh.is_watertight:
                 mesh = _merge_identical_vertices(mesh)
 
