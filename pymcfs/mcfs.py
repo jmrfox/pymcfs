@@ -306,6 +306,17 @@ class MeanCurvatureFlowSkeletonization:
         self.V = np.asarray(self.mesh.vertices, dtype=float).copy()
         self.F = np.asarray(self.mesh.faces, dtype=int).copy()
         n = self.V.shape[0]
+        # Numerical work (medial targets, inside tests, the linear solve and
+        # the refine phase) runs on a copy moved so its bounding-box centre is
+        # at the origin. Far from the origin most of a float64's digits go to
+        # the offset, and the small per-step moves get rounded away. V, poles
+        # and every output stay in the caller's coordinates.
+        self._origin = (
+            0.5 * (self.V.max(axis=0) + self.V.min(axis=0)) if n else np.zeros(3)
+        )
+        self._mesh_c = tm.Trimesh(
+            vertices=self.V - self._origin, faces=self.F.copy(), process=False
+        )
         self.fixed = np.zeros(n, dtype=bool)
         self.is_split = np.zeros(n, dtype=bool)
         self._constraint_fixed = np.zeros(n, dtype=bool)
@@ -331,8 +342,8 @@ class MeanCurvatureFlowSkeletonization:
         self.pole_valid = np.zeros(n, dtype=bool)
         if float(self.medial_weight) > 0.0:
             try:
-                targets, _w = compute_voronoi_poles(self.mesh)
-                self.poles = np.asarray(targets, dtype=float)
+                targets, _w = compute_voronoi_poles(self._mesh_c)
+                self.poles = np.asarray(targets, dtype=float) + self._origin
                 self.pole_valid = self._compute_pole_valid(self.poles)
                 self._pole_valid_dirty = False
                 n_valid = int(self.pole_valid.sum())
@@ -407,7 +418,9 @@ class MeanCurvatureFlowSkeletonization:
             return np.zeros(0, dtype=bool)
         try:
             self._n_contains += 1
-            inside = points_inside_mesh(self.mesh, poles, fast=self.fast_gating)
+            inside = points_inside_mesh(
+                self._mesh_c, poles - self._origin, fast=self.fast_gating
+            )
             if inside.shape[0] != n:
                 return np.zeros(n, dtype=bool)
             return inside
@@ -565,7 +578,10 @@ class MeanCurvatureFlowSkeletonization:
         # (3n, n) stack, its transpose and the big sparse product. The terms
         # are combined in the same order the stacked product would use, which
         # keeps the result bit-identical.
-        L = mcfs_cotangent_laplacian(self.V, self.F).tocsr()
+        # Solve for positions relative to the mesh centre (see __post_init__).
+        origin = self._origin
+        Vc = self.V - origin
+        L = mcfs_cotangent_laplacian(Vc, self.F).tocsr()
         # Scale off-diagonals by omega_L in the CSR data; leave the diagonal as
         # the unweighted negative edge-weight sum (EigenContractionHelper).
         row_of = np.repeat(np.arange(L.shape[0]), np.diff(L.indptr))
@@ -579,18 +595,19 @@ class MeanCurvatureFlowSkeletonization:
             + sp.diags(wH * wH, format="csr")
             + sp.diags(wM * wM, format="csr")
         ).tocsc()
-        At_rhs = wH[:, None] * (wH[:, None] * self.V) + wM[:, None] * (
-            wM[:, None] * self.poles
+        At_rhs = wH[:, None] * (wH[:, None] * Vc) + wM[:, None] * (
+            wM[:, None] * (self.poles - origin)
         )
         try:
             from .spd_solve import solve_spd_ata
 
             X, _backend = solve_spd_ata(AtA, At_rhs, use_cholmod=self._use_cholmod)
-            self.V = X
         except Exception as e:
             self._log.warning("MCFS contract_geometry factorization failed: %s; using spsolve", e)
+            X = np.empty_like(Vc)
             for c in range(3):
-                self.V[:, c] = spla.spsolve(AtA, np.asarray(At_rhs[:, c]).ravel())
+                X[:, c] = spla.spsolve(AtA, np.asarray(At_rhs[:, c]).ravel())
+        self.V = X + origin
         if not np.isfinite(self.V).all():
             self._log.error("contract_geometry produced non-finite vertices; reverting step")
             self.V = V_before
@@ -931,7 +948,10 @@ class MeanCurvatureFlowSkeletonization:
         # Starlab's surface-to-skeleton conversion is a separate complete stage;
         # do not inherit an expired contraction deadline and return a partial
         # triangulated graph.
-        G = meso_surface_to_curve_graph(self.V, self.F)
+        # The refine phase works relative to the mesh centre, like the
+        # contraction; node positions are moved back just before returning.
+        origin = self._origin
+        G = meso_surface_to_curve_graph(self.V - origin, self.F)
         self._vinfo(
             "convert_to_skeleton: raw curve nodes=%d edges=%d cc=%d",
             G.number_of_nodes(),
@@ -951,7 +971,7 @@ class MeanCurvatureFlowSkeletonization:
 
         if prune_exterior and G.number_of_nodes() > 0:
             G, n_pruned = prune_exterior_graph(
-                G, self.mesh, fast=bool(self.fast_gating)
+                G, self._mesh_c, fast=bool(self.fast_gating)
             )
             if n_pruned:
                 self._vinfo(
@@ -963,7 +983,7 @@ class MeanCurvatureFlowSkeletonization:
             from .refine import prune_short_leaves_graph
 
             G, n_short = prune_short_leaves_graph(
-                G, self.mesh, length_scale=float(short_leaf_scale)
+                G, self._mesh_c, length_scale=float(short_leaf_scale)
             )
             if n_short:
                 self._vinfo(
@@ -978,7 +998,7 @@ class MeanCurvatureFlowSkeletonization:
 
             G, n_hub = prune_thick_hubs_graph(
                 G,
-                self.mesh,
+                self._mesh_c,
                 keep_hub_branches=int(keep_hub_branches),
                 hub_degree_min=int(hub_degree_min),
                 hub_radius_frac=float(hub_radius_frac),
@@ -997,7 +1017,7 @@ class MeanCurvatureFlowSkeletonization:
 
             G, n_ext = extend_tips_graph(
                 G,
-                self.mesh,
+                self._mesh_c,
                 tip_extend_scale=float(tip_extend_scale),
                 tip_clearance_frac=float(tip_clearance_frac),
                 tip_cone_deg=float(tip_cone_deg),
@@ -1027,6 +1047,8 @@ class MeanCurvatureFlowSkeletonization:
                 G.number_of_nodes(),
             )
 
+        for node in G.nodes:
+            G.nodes[node]["pos"] = np.asarray(G.nodes[node]["pos"], dtype=float) + origin
         skel = Skeleton.from_graph(G)
         skel.stop_reason = self.stop_reason
         skel.converged = self.converged if self.stop_reason is not None else None
