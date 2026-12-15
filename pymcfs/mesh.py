@@ -1,6 +1,7 @@
 """Mesh loading, repair, and visualization helpers (``MeshManager``)."""
 
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
@@ -14,6 +15,52 @@ from .viz import require_matplotlib_pyplot, require_plotly
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
+
+
+def _merge_identical_vertices(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
+    """Join vertices whose coordinates are exactly identical, if that is safe.
+
+    Unlike ``trimesh.Trimesh.merge_vertices``, which also joins vertices that
+    are merely close, this only joins bit-for-bit identical positions. It
+    reconnects triangle soups such as STL files. The merged mesh is returned
+    only if no edge ends up shared by more than two triangles (which would mean
+    two separate parts touching along an edge or face had been glued);
+    otherwise ``mesh`` is returned unchanged.
+
+    Parameters
+    ----------
+    mesh :
+        Mesh to merge. Not modified.
+
+    Returns
+    -------
+    trimesh.Trimesh
+        A new merged mesh, or ``mesh`` itself when nothing was merged or the
+        merge was unsafe.
+    """
+    V = np.asarray(mesh.vertices, dtype=float)
+    F = np.asarray(mesh.faces, dtype=np.int64)
+    _, first, inverse = np.unique(V, axis=0, return_index=True, return_inverse=True)
+    if first.shape[0] == V.shape[0]:
+        return mesh
+    # Number merged vertices in order of first appearance, keeping file order.
+    order = np.argsort(first, kind="stable")
+    rank = np.empty_like(order)
+    rank[order] = np.arange(order.shape[0])
+    unique = V[first[order]]
+    F2 = rank[inverse.reshape(-1)][F]
+    if np.any((F2[:, 0] == F2[:, 1]) | (F2[:, 1] == F2[:, 2]) | (F2[:, 2] == F2[:, 0])):
+        return mesh
+    edges = np.sort(F2[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    _, counts = np.unique(edges, axis=0, return_counts=True)
+    if counts.max(initial=0) > 2:
+        return mesh
+    logger.info(
+        "_merge_identical_vertices: joined %d -> %d vertices",
+        V.shape[0],
+        unique.shape[0],
+    )
+    return trimesh.Trimesh(vertices=unique, faces=F2, process=False)
 
 
 def example_mesh(
@@ -243,7 +290,16 @@ class MeshManager:
         edges that flip ``is_watertight`` to False even when the on-disk mesh is
         closed — which is why an inventory pass with ``process=False`` can look
         fine while a processed load fails validation.
+
+        Some formats, STL above all, store every triangle with its own copy of
+        its corners, so nothing is connected on load. When the loaded mesh is
+        not closed, corners with exactly identical coordinates are joined (see
+        ``_merge_identical_vertices``). That is kept only if it creates no
+        edge shared by more than two triangles, so separate parts that merely
+        touch are not glued together.
         """
+        if not os.path.isfile(filepath):
+            raise ValueError(f"Failed to load mesh from {filepath}: file not found")
         try:
             load_kwargs: Dict[str, Any] = {"force": "mesh", "process": False}
             if file_format:
@@ -261,6 +317,13 @@ class MeshManager:
 
             if not isinstance(mesh, trimesh.Trimesh):
                 raise ValueError(f"Loaded object is not a mesh: {type(mesh)}")
+            if len(mesh.faces) == 0 or len(mesh.vertices) == 0:
+                raise ValueError(
+                    "no triangles found; the file is empty or not in a mesh "
+                    "format trimesh can read"
+                )
+            if not mesh.is_watertight:
+                mesh = _merge_identical_vertices(mesh)
 
             if validate_mcfs:
                 from .validate import validate_mcfs_mesh

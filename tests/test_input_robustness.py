@@ -90,3 +90,62 @@ def test_warns_when_almost_all_medial_targets_are_outside(monkeypatch):
 
 def test_a_normal_run_has_no_notes():
     assert _skeletonize_quietly(_jittered_cylinder()).notes == []
+
+
+def _load(path):
+    from pymcfs.mesh import MeshManager
+
+    return MeshManager().load_mesh(str(path), validate_mcfs=False)
+
+
+def test_stl_and_obj_of_the_same_shape_load_and_skeletonize_alike(tmp_path):
+    # STL keeps 32-bit coordinates and numbers corners in the order triangles
+    # use them; MCFS output depends slightly on vertex order. Give the OBJ the
+    # same precision and order so any difference comes from loading alone.
+    base = _jittered_cylinder()
+    order = list(dict.fromkeys(base.faces.ravel().tolist()))
+    rank = np.empty(len(order), dtype=int)
+    rank[order] = np.arange(len(order))
+    V32 = base.vertices[order].astype(np.float32).astype(float)
+    shape = tm.Trimesh(V32, rank[base.faces], process=False)
+    shape.export(tmp_path / "cyl.obj", digits=17)  # exact round trip
+    shape.export(tmp_path / "cyl.stl")
+
+    from_obj = _load(tmp_path / "cyl.obj")
+    from_stl = _load(tmp_path / "cyl.stl")
+
+    assert from_stl.is_watertight
+    assert np.array_equal(from_stl.faces, from_obj.faces)
+    assert np.allclose(from_stl.vertices, from_obj.vertices, rtol=0, atol=1e-15)
+    a = _skeletonize_quietly(from_obj)
+    b = _skeletonize_quietly(from_stl)
+    assert b.stop_reason == "converged"
+    assert b.nodes.shape == a.nodes.shape
+    assert _max_gap(a.nodes, b.nodes) < 1e-4
+
+
+def test_parts_that_only_touch_are_not_glued_together(tmp_path):
+    from pymcfs import validate_mcfs_mesh
+
+    left = tm.creation.box()
+    right = tm.creation.box()
+    right.apply_translation([1.0, 0.0, 0.0])  # shares a whole face with ``left``
+    tm.util.concatenate([left, right]).export(tmp_path / "touching.stl")
+
+    mesh = _load(tmp_path / "touching.stl")
+    with pytest.raises(ValueError):
+        validate_mcfs_mesh(mesh)
+    assert len(mesh.split(only_watertight=False)) >= 2
+
+
+def test_stl_with_a_hole_says_it_is_not_closed(tmp_path):
+    from pymcfs import validate_mcfs_mesh
+
+    base = _jittered_cylinder()
+    holed = tm.Trimesh(base.vertices, base.faces[1:], process=False)
+    holed.export(tmp_path / "holed.stl")
+    mesh = _load(tmp_path / "holed.stl")
+    # Corners are joined, so the mesh is one piece with one small hole, which
+    # the message names instead of a confusing piece count.
+    with pytest.raises(ValueError, match="3 open edges"):
+        validate_mcfs_mesh(mesh)

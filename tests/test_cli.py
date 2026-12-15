@@ -55,7 +55,7 @@ def test_skeletonize_reports_failures_and_keeps_going(mesh_files, tmp_path, caps
     code = main(["skeletonize", str(open_mesh), str(good), "--output-dir", str(tmp_path / "o")])
     assert code == 1
     err = capsys.readouterr().err
-    assert "open.obj: failed" in err and "watertight" in err
+    assert "open.obj: failed" in err and "not closed" in err
     assert (tmp_path / "o" / "cyl_skeleton.cg").exists()
 
 

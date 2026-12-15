@@ -65,11 +65,7 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
         raise ValueError("mesh is empty")
 
     if require_watertight and not bool(mesh.is_watertight):
-        raise ValueError(
-            "mesh must be watertight (closed, no holes). "
-            "Repair it first (e.g. load_and_repair / MeshManager.repair_mesh) "
-            "or fix the source mesh."
-        )
+        raise ValueError(_not_watertight_message(mesh))
 
     # Boundary edges: edges with multiplicity 1
     if require_watertight:
@@ -121,6 +117,36 @@ def _face_outward(mesh: tm.Trimesh) -> tm.Trimesh:
         stacklevel=3,
     )
     return flipped
+
+
+_REPAIR_HINT = (
+    "Repair it first (e.g. load_and_repair / MeshManager.repair_mesh, or "
+    "`pymcfs skeletonize --repair`) or fix the source mesh."
+)
+
+
+def _not_watertight_message(mesh: tm.Trimesh) -> str:
+    """Say concretely why ``mesh`` is not watertight."""
+    F = np.asarray(mesh.faces, dtype=np.int64)
+    edges = np.sort(F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    _, counts = np.unique(edges, axis=0, return_counts=True)
+    n_open = int(np.sum(counts == 1))
+    n_crowded = int(np.sum(counts > 2))
+    if n_open:
+        return (
+            f"mesh is not closed: it has {n_open} open edges (edges with a "
+            "triangle on one side only), so it has holes or gaps. " + _REPAIR_HINT
+        )
+    if n_crowded:
+        return (
+            f"mesh is not watertight: {n_crowded} edges are shared by more than "
+            "two triangles (parts glued along an edge, or duplicate faces). "
+            + _REPAIR_HINT
+        )
+    return (
+        "mesh is not watertight: its triangles are not consistently oriented. "
+        + _REPAIR_HINT
+    )
 
 
 #: Longest edge, as a fraction of the bounding-box diagonal, above which a mesh
