@@ -1,10 +1,14 @@
 # pymcfs — path to v1.0
 
 Goal: a small, installable library for MCFS skeletonization of closed triangle
-meshes (especially TS biological surfaces). Users import and call; no CLI.
+meshes (especially TS biological surfaces). Users import and call, or use the
+`pymcfs` command (`pymcfs check`, `pymcfs skeletonize`).
 
-Version is `0.1.0` in `pyproject.toml`. Tag `v1.0.0` when the remaining
-correctness gates below are signed off.
+`0.1.0` is published on PyPI and GitHub (2026-12-15), and the docs are live on
+Read the Docs. Tag `v1.0.0` when the remaining correctness gates below are
+signed off.
+
+Next: code review findings pending (see session).
 
 ```bash
 uv sync --extra cholmod --group dev
@@ -21,7 +25,7 @@ Extras / groups:
 
 ```bash
 uv sync                          # core
-uv sync --extra cholmod          # faster solves (recommended on Linux/WSL)
+uv sync --extra cholmod          # faster solves (Linux/macOS/WSL; no-op on Windows)
 uv sync --extra viz              # plotly / matplotlib
 uv sync --extra embree           # optional fast_gating
 uv sync --group dev              # pytest, jupytext, notebooks, viz libs
@@ -42,7 +46,9 @@ Public surface: `skeletonize`, `thin_mesh`, `MeanCurvatureFlowSkeletonization`,
 - [x] Keep `MeshManager` public but document as optional
 - [x] `__version__` matches `pyproject.toml` (`0.1.0`)
 
-Do **not** expand the API (no CLI, no GPU, no silent normalization).
+- [x] Command line: `pymcfs check` and `pymcfs skeletonize`
+
+Do **not** expand the API further (no GPU, no silent normalization).
 
 ---
 
@@ -80,7 +86,11 @@ Pages under `docs/`; config in `mkdocs.yml`. README stays a short landing page.
 - [x] Wheel contains only `pymcfs/`; sdist excludes `dev/`, `toric_spines/`, etc.
 - [x] CI workflow: `.github/workflows/ci.yml` (`pytest -m "not e2e"`)
 - [ ] Tag `v1.0.0` after §3 gates
-- [ ] Optional: publish to PyPI
+- [x] Publish `0.1.0` to PyPI and GitHub Releases (2026-12-15)
+- [x] Clean-install test findings (2026-12-15):
+      README and docs now say Python 3.12 or newer is required;
+      the `cholmod` extra is skipped on native Windows (environment marker),
+      so `pip install "pymcfs[cholmod,viz]"` no longer fails there
 
 ---
 
@@ -89,7 +99,7 @@ Pages under `docs/`; config in `mkdocs.yml`. README stays a short landing page.
 - Built-in normalize → skeletonize → rescale
 - Incremental `AᵀA` refactor / iterative CG solvers
 - JAX / GPU
-- Windows-native CHOLMOD (use WSL)
+- Windows-native CHOLMOD (use WSL; the extra is a no-op on Windows)
 - Changing Laplacian weight `w_L` (stays 1)
 - Per-vertex `w_M` from unused Voronoi pole weights (follow-up)
 

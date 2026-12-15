@@ -1,19 +1,40 @@
 # Install
 
+Requires **Python 3.12 or newer**. On older Pythons, pip and uv refuse with a
+generic "no matching distribution" or "unsatisfiable requirements" error.
+
 ## Library install
 
 Install the latest release from PyPI:
 
 ```bash
 pip install pymcfs
-pip install "pymcfs[cholmod,viz]"   # recommended extras
 ```
+
+Recommended extras depend on your platform.
+
+**Linux, macOS or WSL** (CHOLMOD speed-up plus plotting; needs SuiteSparse first):
+
+```bash
+sudo apt install libsuitesparse-dev   # or: brew install suite-sparse
+pip install "pymcfs[cholmod,viz]"
+```
+
+**Native Windows** (plotting only):
+
+```bash
+pip install "pymcfs[viz]"
+```
+
+scikit-sparse (which provides CHOLMOD) has no Windows build, so the `cholmod`
+extra installs nothing on Windows. Everything still works; the contraction
+solves use SciPy's SuperLU instead. Use WSL if you want CHOLMOD.
 
 For development from a checkout, use [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync                         # core
-uv sync --extra cholmod         # recommended on Linux/WSL
+uv sync --extra cholmod         # Linux/macOS/WSL only
 uv sync --extra viz             # plotly / matplotlib
 uv sync --extra embree          # optional fast_gating
 ```
@@ -22,9 +43,12 @@ To install from a local checkout instead, run `pip install .` there.
 
 Runtime dependencies: `numpy`, `scipy`, `trimesh`, `networkx`, `numba`, `rtree`.
 
-## Recommended: CHOLMOD
+## Optional speed-up: CHOLMOD
 
-Faster SPD solves for the contraction system (Linux/WSL):
+CHOLMOD makes the contraction solves faster on large meshes. It is optional:
+without it pymcfs falls back to SciPy's SuperLU solver with the same results.
+It needs the SuiteSparse system library, so it is available on Linux, macOS and
+WSL but not on native Windows (where the `cholmod` extra is a no-op):
 
 ```bash
 sudo apt install libsuitesparse-dev
@@ -44,7 +68,7 @@ Pass `use_cholmod=True|False|None` on `skeletonize` / `contract_mesh` / the driv
 
 | Extra | Install | Purpose |
 |-------|---------|---------|
-| `cholmod` | `pip install "pymcfs[cholmod]"` | SuiteSparse CHOLMOD via scikit-sparse |
+| `cholmod` | `pip install "pymcfs[cholmod]"` | SuiteSparse CHOLMOD via scikit-sparse (Linux/macOS/WSL; no-op on Windows) |
 | `viz` | `pip install "pymcfs[viz]"` | plotly / matplotlib for plot helpers |
 | `embree` | `pip install "pymcfs[embree]"` | Fast pole gating with `fast_gating=True` |
 
