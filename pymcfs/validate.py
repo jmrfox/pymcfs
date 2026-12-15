@@ -1,6 +1,8 @@
 """Validate (and optionally load/repair) meshes before MCFS contraction."""
 from __future__ import annotations
 
+import warnings
+
 import logging
 from typing import Any
 
@@ -17,6 +19,9 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
     Always requires a non-empty triangle mesh with exactly one connected
     component. When ``require_watertight`` is True (default), also requires a
     closed watertight surface with no boundary edges.
+
+    Also warns (``UserWarning``) when the mesh is too coarse for MCFS to work
+    well; see :func:`check_mcfs_sampling`.
 
     Parameters
     ----------
@@ -76,7 +81,56 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
             f"mesh must have exactly one connected component (found {n_comp})"
         )
 
+    check_mcfs_sampling(mesh, warn=True)
     return mesh
+
+
+#: Longest edge, as a fraction of the bounding-box diagonal, above which a mesh
+#: is reported as too coarse. Real scan/segmentation meshes sit well below 0.25.
+COARSE_EDGE_FRACTION = 0.5
+
+
+def check_mcfs_sampling(mesh: tm.Trimesh, *, warn: bool = False) -> bool:
+    """Return True if ``mesh`` is sampled finely enough for MCFS.
+
+    MCFS pulls each vertex toward a medial point found from the vertices
+    themselves, so long stretches of surface with no vertices (for example a
+    cylinder whose only vertices are on its two end rings) give a wrong
+    skeleton. This flags meshes whose longest edge exceeds
+    :data:`COARSE_EDGE_FRACTION` of the bounding-box diagonal.
+
+    Parameters
+    ----------
+    mesh :
+        Input ``trimesh.Trimesh``.
+    warn :
+        If True, emit a ``UserWarning`` for a coarse mesh.
+
+    Returns
+    -------
+    bool
+        False if the mesh is too coarse.
+    """
+    V = np.asarray(mesh.vertices, dtype=float)
+    E = np.asarray(mesh.edges_unique, dtype=int)
+    if V.shape[0] < 2 or E.shape[0] == 0:
+        return True
+    diag = float(np.linalg.norm(V.max(axis=0) - V.min(axis=0)))
+    if diag <= 0:
+        return True
+    longest = float(np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1).max())
+    ok = longest <= COARSE_EDGE_FRACTION * diag
+    if not ok and warn:
+        warnings.warn(
+            f"mesh is very coarsely sampled: its longest edge is "
+            f"{longest / diag:.0%} of the bounding-box diagonal. MCFS needs "
+            "vertices spread along the whole surface and may return a wrong "
+            "skeleton; remesh it so triangles are more even in size (for "
+            "example with isotropic remeshing in MeshLab / pymeshlab).",
+            UserWarning,
+            stacklevel=3,
+        )
+    return ok
 
 
 def load_and_repair(

@@ -52,7 +52,14 @@ contract_geometry → collapse_edges → split_faces → detect_degeneracies
 
 `|area_{k-1} - area_k| < area_variation_factor * area_0`
 
-or `max_iterations` / timeout / remesh-growth abort.
+or `max_iterations` (default 500) / `timeout_seconds` (default: no limit) /
+remesh-growth abort.
+
+The driver records why it stopped in `stop_reason` (`"converged"`, `"empty"`,
+`"timeout"`, `"max_iterations"` or `"remesh_growth"`), and the returned
+`Skeleton` carries `converged` and `stop_reason`. Stopping on a limit before
+convergence leaves the surface only partly contracted, so it emits a
+`RuntimeWarning`; parameter search silences this for the candidates it scores.
 
 ### Contraction system
 
@@ -90,7 +97,8 @@ Collapse face-bearing edges in length-priority order. The **refine phase**
 only is controlled by `resample` on `skeletonize` / `convert_to_skeleton`:
 
 - `resample=True` / `"uniform"` — arc-length resample chains
-- `resample="compress"` — keep only junctions and leaves
+- `resample="compress"` — keep only junctions and leaves, plus the fewest extra
+  nodes needed so loops in the skeleton are not lost (both modes keep every loop)
 
 ## Voronoi medial guidance
 

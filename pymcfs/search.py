@@ -350,7 +350,9 @@ def search_mcfs_params(
             verbose=False,
             log=_log,
         )
-        driver.contract_until_convergence()
+        # Candidates are scored on their own (including remesh blow-up), so
+        # don't warn for each one; the returned skeleton carries its status.
+        driver.contract_until_convergence(warn=False)
         growth = driver.remesh_growth_ratio()
         aborted = bool(driver.aborted_remesh_growth)
         overshoot = bool(driver.area_overshoot_seen)

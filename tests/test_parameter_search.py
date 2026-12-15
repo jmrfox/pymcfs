@@ -184,7 +184,7 @@ def test_search_skips_rejected_when_valid_exists():
                 self.F = np.array([[0, 1, 2]], dtype=int)
             self.area_overshoot_seen = False
 
-        def contract_until_convergence(self):
+        def contract_until_convergence(self, *, warn=True):
             return 0
 
         def remesh_growth_ratio(self):

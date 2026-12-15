@@ -1,6 +1,7 @@
 """SPD normal-equation solvers for MCFS geometry contraction."""
 from __future__ import annotations
 
+import warnings
 from typing import Literal
 
 import numpy as np
@@ -13,6 +14,23 @@ except ImportError:  # optional SuiteSparse CHOLMOD via scikit-sparse
     _cholmod_cho_factor = None
 
 SpdBackend = Literal["cholmod", "superlu", "spsolve"]
+
+_cholmod_failure_warned = False
+
+
+def _warn_cholmod_failed(exc: BaseException) -> None:
+    """Warn once per process that CHOLMOD failed and SuperLU is used instead."""
+    global _cholmod_failure_warned
+    if _cholmod_failure_warned:
+        return
+    _cholmod_failure_warned = True
+    warnings.warn(
+        f"CHOLMOD solve failed ({type(exc).__name__}: {exc}); falling back to "
+        "SciPy SuperLU, which is slower on large meshes. Pass use_cholmod=False "
+        "to silence this.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
 
 
 def cholmod_available() -> bool:
@@ -96,8 +114,8 @@ def solve_spd_ata(
                     factor.solve(np.asarray(At_rhs[:, c : c + 1], dtype=float))
                 ).ravel()
             return X, "cholmod"
-        except Exception:
-            pass
+        except Exception as exc:
+            _warn_cholmod_failed(exc)
 
     try:
         solver = spla.factorized(AtA)

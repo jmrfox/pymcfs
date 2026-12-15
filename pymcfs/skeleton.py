@@ -24,6 +24,7 @@ from .config import (
 )
 from .params import BranchingPreference, McfsParams
 from .refine import (
+    _iter_skeleton_chains,
     resample_skeleton,
     resample_skeleton_graph,
     resolve_resample_options,
@@ -51,9 +52,9 @@ _STARLAB_MEDIAL = 0.2
 def resolve_mcfs_profile(
     profile: McfsProfile | None,
     *,
-    attraction_weight: float,
-    medial_weight: float,
-    gate_exterior_poles: bool | None,
+    attraction_weight: float | None = None,
+    medial_weight: float | None = None,
+    gate_exterior_poles: bool | None = None,
     mesh: tm.Trimesh | None = None,
     branching: str = "sparse",
 ) -> tuple[float, float, bool]:
@@ -63,14 +64,16 @@ def resolve_mcfs_profile(
     toward interior Voronoi poles (approximate medial axis). Gating skips poles
     that lie outside the mesh volume.
 
-    - ``profile=\"starlab\"`` — Starlab weights (0.1 / 0.2), ungated poles,
-      unless the caller overrode weights or set ``gate_exterior_poles``.
-    - ``profile=None`` / ``\"robust\"`` — defaults (0.5 / 5.0), gated poles,
-      unless overridden.
+    Each of ``attraction_weight``, ``medial_weight`` and
+    ``gate_exterior_poles`` left as ``None`` takes the profile's value; a value
+    passed explicitly is always used as given, even if it equals another
+    profile's default.
+
+    - ``profile=None`` / ``\"robust\"`` — 0.5 / 5.0, gated poles.
+    - ``profile=\"starlab\"`` — Starlab weights 0.1 / 0.2, ungated poles.
     - ``profile=\"auto\"`` — mesh-conditioned proposal via
       :func:`pymcfs.params.propose_mcfs_params` (requires ``mesh``).
       ``branching`` is forwarded (default ``\"sparse\"``).
-      ``gate_exterior_poles`` overrides when not ``None``.
 
     Returns
     -------
@@ -92,43 +95,16 @@ def resolve_mcfs_profile(
         from .params import propose_mcfs_params
 
         proposed = propose_mcfs_params(mesh, branching=branching)  # type: ignore[arg-type]
-        wh = float(attraction_weight)
-        wm = float(medial_weight)
-        # When caller left robust defaults, take the proposal; otherwise keep overrides.
-        if float(attraction_weight) == _ROBUST_ATTRACTION and float(medial_weight) == _ROBUST_MEDIAL:
-            wh = float(proposed.attraction_weight)
-            wm = float(proposed.medial_weight)
-        gate = (
-            bool(gate_exterior_poles)
-            if gate_exterior_poles is not None
-            else bool(proposed.gate_exterior_poles)
-        )
-        return wh, wm, gate
-
-    if profile == "starlab":
-        default_wh, default_wm, default_gate = (
-            _STARLAB_ATTRACTION,
-            _STARLAB_MEDIAL,
-            False,
-        )
+        default_wh = float(proposed.attraction_weight)
+        default_wm = float(proposed.medial_weight)
+        default_gate = bool(proposed.gate_exterior_poles)
+    elif profile == "starlab":
+        default_wh, default_wm, default_gate = _STARLAB_ATTRACTION, _STARLAB_MEDIAL, False
     else:
-        default_wh, default_wm, default_gate = (
-            _ROBUST_ATTRACTION,
-            _ROBUST_MEDIAL,
-            True,
-        )
+        default_wh, default_wm, default_gate = _ROBUST_ATTRACTION, _ROBUST_MEDIAL, True
 
-    if profile == "starlab" and float(attraction_weight) == _ROBUST_ATTRACTION:
-        # Function signature default is robust; remap when requesting starlab.
-        wh = float(default_wh)
-    else:
-        wh = float(attraction_weight)
-
-    if profile == "starlab" and float(medial_weight) == _ROBUST_MEDIAL:
-        wm = float(default_wm)
-    else:
-        wm = float(medial_weight)
-
+    wh = default_wh if attraction_weight is None else float(attraction_weight)
+    wm = default_wm if medial_weight is None else float(medial_weight)
     gate = default_gate if gate_exterior_poles is None else bool(gate_exterior_poles)
     return wh, wm, gate
 
@@ -215,8 +191,8 @@ def _merge_skeletonize_options(
     pin_floor = float(_pick(pinned_attraction_floor, pin_floor))
 
     contraction = ContractionSettings(
-        attraction_weight=float(aw),
-        medial_weight=float(mw),
+        attraction_weight=None if aw is None else float(aw),
+        medial_weight=None if mw is None else float(mw),
         profile=prof,
         branching=br,  # type: ignore[arg-type]
         gate_exterior_poles=gate,
@@ -272,11 +248,22 @@ class Skeleton:
         Undirected edges as pairs of indices into ``nodes``.
     graph : networkx.Graph
         Same connectivity with node attribute ``pos`` and edge ``weight``.
+    converged : bool or None
+        Whether the contraction that produced this skeleton converged. ``False``
+        means it stopped on a time, iteration or remesh-growth limit and the
+        skeleton may be incomplete. ``None`` when not produced by a contraction
+        run (e.g. :func:`curve_skeleton_from_mesh`).
+    stop_reason : str or None
+        ``"converged"``, ``"empty"``, ``"timeout"``, ``"max_iterations"`` or
+        ``"remesh_growth"``; see
+        :attr:`~pymcfs.mcfs.MeanCurvatureFlowSkeletonization.stop_reason`.
     """
 
     nodes: np.ndarray
     edges: np.ndarray
     graph: nx.Graph
+    converged: bool | None = None
+    stop_reason: str | None = None
 
     @classmethod
     def from_graph(cls, G: nx.Graph) -> "Skeleton":
@@ -311,6 +298,9 @@ class Skeleton:
     def to_polylines(self) -> list[np.ndarray]:
         """Split the skeleton into polylines at junctions (degree ≠ 2).
 
+        Every edge appears in exactly one polyline. Closed loops (a component
+        with no junctions or leaves) repeat their first point at the end.
+
         Returns
         -------
         list of (k_i, 3) float arrays
@@ -328,40 +318,11 @@ class Skeleton:
                 except Exception:
                     pass
 
-        deg = dict(G.degree())
-        terminals = {n for n, d in deg.items() if d != 2}
-        if not terminals:
-            # Pure cycle: emit one closed loop starting at an arbitrary node
-            start = next(iter(G.nodes))
-            cycle = nx.find_cycle(G, source=start)
-            pts = [np.asarray(G.nodes[u]["pos"], dtype=float) for u, v in cycle]
-            pts.append(np.asarray(G.nodes[cycle[0][0]]["pos"], dtype=float))
-            return [np.vstack(pts)]
-
         polylines: list[np.ndarray] = []
-        visited: set[tuple[int, int]] = set()
-
-        def edge_key(a: int, b: int) -> tuple[int, int]:
-            return (a, b) if a < b else (b, a)
-
-        for t in terminals:
-            for nbr in G.neighbors(t):
-                ek = edge_key(t, nbr)
-                if ek in visited:
-                    continue
-                path = [t, nbr]
-                visited.add(ek)
-                prev, curr = t, nbr
-                while deg.get(curr, 0) == 2:
-                    nxts = [x for x in G.neighbors(curr) if x != prev]
-                    if not nxts:
-                        break
-                    nxt = nxts[0]
-                    visited.add(edge_key(curr, nxt))
-                    path.append(nxt)
-                    prev, curr = curr, nxt
-                pts = np.array([G.nodes[n]["pos"] for n in path], dtype=float)
-                polylines.append(pts)
+        for path, closed in _iter_skeleton_chains(G):
+            if closed:
+                path = path + path[:1]  # repeat the start to close the loop
+            polylines.append(np.array([G.nodes[n]["pos"] for n in path], dtype=float))
         return polylines
 
     def write_polylines(self, filepath: str) -> None:
@@ -648,7 +609,8 @@ def skeletonize(
     resample, resample_spacing, resample_spacing_frac :
         Optional curve-density resampling in the refine phase (off by default).
         ``resample=True`` / ``\"uniform\"`` arc-length resamples chains;
-        ``resample=\"compress\"`` keeps only junctions/leaves.
+        ``resample=\"compress\"`` keeps only junctions/leaves (plus the few
+        extra nodes needed to keep loops).
         Distinct from ``parameter_search`` (which re-contracts with nearby weights).
     prune_exterior :
         If True (default), remove dangling curve tips outside the input mesh

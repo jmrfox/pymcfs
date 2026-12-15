@@ -201,12 +201,53 @@ def test_mcfs_timeout_stops():
         attraction_weight=0.1,
         medial_weight=0.0,
         max_iterations=500,
-        timeout_seconds=0.05,
+        timeout_seconds=1e-6,  # expires before the first iteration
         verbose=False,
     )
     t0 = time.monotonic()
-    mcs.contract_until_convergence()
+    with pytest.warns(RuntimeWarning, match="timeout_seconds"):
+        mcs.contract_until_convergence()
     assert time.monotonic() - t0 < 5.0
+    assert mcs.stop_reason == "timeout"
+    assert not mcs.converged
+
+
+def test_no_time_limit_by_default():
+    from pymcfs.config import ContractionSettings
+
+    assert ContractionSettings().timeout_seconds is None
+    mesh = tm.creation.icosphere(subdivisions=1, radius=1.0)
+    assert MeanCurvatureFlowSkeletonization(mesh).timeout_seconds is None
+
+
+def test_skeleton_reports_iteration_limit():
+    mesh = tm.creation.icosphere(subdivisions=2, radius=1.0)
+    with pytest.warns(RuntimeWarning, match="max_iterations=2"):
+        skel = skeletonize(mesh, max_iterations=2, medial_weight=0.0)
+    assert skel.converged is False
+    assert skel.stop_reason == "max_iterations"
+
+
+def test_converged_run_does_not_warn(cylinder_mesh):
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        skel = skeletonize(cylinder_mesh)
+    assert skel.converged is True
+    assert skel.stop_reason == "converged"
+
+
+def test_search_candidates_do_not_warn(monkeypatch):
+    """warn=False silences the per-run warning but still records why it stopped."""
+    import warnings
+
+    mesh = tm.creation.icosphere(subdivisions=2, radius=1.0)
+    mcs = MeanCurvatureFlowSkeletonization(mesh, medial_weight=0.0, max_iterations=2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        mcs.contract_until_convergence(warn=False)
+    assert mcs.stop_reason == "max_iterations"
 
 
 def test_collapse_does_not_raise_nameerror():
@@ -257,3 +298,18 @@ def test_cylinder_skeleton_is_long_and_centered():
     degrees = list(dict(G.degree()).values())
     assert degrees.count(1) == 2
     assert all(degree in (1, 2) for degree in degrees)
+
+
+def test_validate_warns_on_coarse_mesh(unit_sphere):
+    import warnings
+
+    from pymcfs.validate import check_mcfs_sampling
+
+    end_rings_only = tm.creation.cylinder(radius=0.5, height=2.0, sections=32)
+    with pytest.warns(UserWarning, match="coarsely sampled"):
+        validate_mcfs_mesh(end_rings_only)
+    assert not check_mcfs_sampling(end_rings_only)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        validate_mcfs_mesh(unit_sphere)

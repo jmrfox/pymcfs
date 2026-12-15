@@ -195,17 +195,19 @@ def test_resolve_profile_auto_requires_mesh():
 
 def test_resolve_profile_auto_proposes():
     mesh = tm.creation.icosphere(subdivisions=2, radius=1.0)
-    wh, wm, gate = resolve_mcfs_profile(
-        "auto",
-        attraction_weight=0.5,
-        medial_weight=5.0,
-        gate_exterior_poles=None,
-        mesh=mesh,
-    )
+    wh, wm, gate = resolve_mcfs_profile("auto", mesh=mesh)
     proposed = propose_mcfs_params(mesh)
     assert wh == pytest.approx(proposed.attraction_weight)
     assert wm == pytest.approx(proposed.medial_weight)
     assert gate is True
+
+
+def test_resolve_profile_auto_single_override_keeps_other_proposal():
+    mesh = tm.creation.icosphere(subdivisions=2, radius=1.0)
+    proposed = propose_mcfs_params(mesh)
+    wh, wm, _gate = resolve_mcfs_profile("auto", medial_weight=1.5, mesh=mesh)
+    assert wh == pytest.approx(proposed.attraction_weight)
+    assert wm == pytest.approx(1.5)
 
 
 def test_resolve_profile_auto_weight_override():
