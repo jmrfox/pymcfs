@@ -14,6 +14,7 @@ import trimesh as tm
 
 from .laplacian import mcfs_cotangent_laplacian
 from .medial import compute_voronoi_poles, points_inside_mesh
+from .validate import FLIPPED_NOTE
 from .remesh import (
     collapse_ok_for_edge,
     collapse_short_edges,
@@ -24,6 +25,10 @@ from .remesh import (
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
+
+#: Below this share of medial targets inside the mesh, the run warns: the
+#: surface gets almost no pull toward its centre line.
+MIN_INSIDE_FRACTION = 0.1
 
 
 def _edge_key(u: int, v: int) -> tuple[int, int]:
@@ -288,6 +293,7 @@ class MeanCurvatureFlowSkeletonization:
     _bbox0: np.ndarray = field(init=False, repr=False)
     aborted_remesh_growth: bool = field(init=False, default=False, repr=False)
     stop_reason: str | None = field(init=False, default=None)
+    _notes: list = field(init=False, default_factory=list, repr=False)
 
     @property
     def converged(self) -> bool:
@@ -302,7 +308,10 @@ class MeanCurvatureFlowSkeletonization:
         if self.validate:
             from .validate import validate_mcfs_mesh
 
-            validate_mcfs_mesh(self.mesh)
+            checked = validate_mcfs_mesh(self.mesh)
+            if checked is not self.mesh:
+                self._notes.append(FLIPPED_NOTE)
+                self.mesh = checked
         self.V = np.asarray(self.mesh.vertices, dtype=float).copy()
         self.F = np.asarray(self.mesh.faces, dtype=int).copy()
         n = self.V.shape[0]
@@ -347,6 +356,13 @@ class MeanCurvatureFlowSkeletonization:
                 self.pole_valid = self._compute_pole_valid(self.poles)
                 self._pole_valid_dirty = False
                 n_valid = int(self.pole_valid.sum())
+                if self.gate_exterior_poles and n > 0 and n_valid < MIN_INSIDE_FRACTION * n:
+                    self._note(
+                        f"only {n_valid} of {n} medial targets lie inside the mesh, so "
+                        "the surface gets almost no pull toward its centre line and the "
+                        "skeleton may be wrong. Check that the mesh is closed and that "
+                        "its faces point outward."
+                    )
                 if self.gate_exterior_poles:
                     self._vinfo(
                         "Voronoi poles: %d/%d inside mesh (gated; exterior medial=0)",
@@ -389,6 +405,12 @@ class MeanCurvatureFlowSkeletonization:
                 "SPD solver: superlu (install pymcfs[cholmod] / scikit-sparse for CHOLMOD)"
             )
         self._sanity_check_state(stage="init")
+
+    def _note(self, msg: str) -> None:
+        """Record a problem on the result and raise a ``RuntimeWarning`` for it."""
+        self._notes.append(msg)
+        self._log.warning(msg)
+        warnings.warn(msg, RuntimeWarning, stacklevel=4)
 
     def _vinfo(self, msg: str, *args) -> None:
         """Progress / diagnostic line: info when verbose, else debug."""
@@ -1051,6 +1073,7 @@ class MeanCurvatureFlowSkeletonization:
             G.nodes[node]["pos"] = np.asarray(G.nodes[node]["pos"], dtype=float) + origin
         skel = Skeleton.from_graph(G)
         skel.stop_reason = self.stop_reason
+        skel.notes = list(self._notes)
         skel.converged = self.converged if self.stop_reason is not None else None
         if skel.nodes.shape[0] > 0 and skel.edges.shape[0] > 0:
             total_len = float(

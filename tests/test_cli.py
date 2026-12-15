@@ -80,3 +80,12 @@ def test_check_reports_each_mesh(mesh_files, capsys):
 
     assert main(["check", str(open_mesh)]) == 1
     assert "not usable" in capsys.readouterr().out
+
+
+def test_check_reports_an_inside_out_mesh(tmp_path, capsys):
+    cyl = example_mesh("cylinder", sections=16)
+    inside_out = tmp_path / "inv.obj"
+    tm.Trimesh(cyl.vertices, cyl.faces[:, ::-1], process=False).export(inside_out)
+    assert main(["check", str(inside_out)]) == 0
+    out = capsys.readouterr().out
+    assert "inv.obj: usable with warnings" in out and "inward" in out

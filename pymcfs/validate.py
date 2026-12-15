@@ -12,6 +12,12 @@ import trimesh as tm
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
+#: Note recorded on a skeleton whose input mesh was flipped by validation.
+FLIPPED_NOTE = (
+    "input mesh faces pointed inward (negative volume); its triangles were "
+    "flipped on a copy before skeletonizing"
+)
+
 
 def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> tm.Trimesh:
     """Ensure ``mesh`` meets MCFS input preconditions.
@@ -22,6 +28,10 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
 
     Also warns (``UserWarning``) when the mesh is too coarse for MCFS to work
     well; see :func:`check_mcfs_sampling`.
+
+    A closed mesh whose faces point inward (negative volume, a common export
+    mistake) is not rejected: a flipped copy is returned instead, with a
+    ``UserWarning``. ``mesh`` itself is never changed.
 
     Parameters
     ----------
@@ -34,7 +44,8 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
     Returns
     -------
     trimesh.Trimesh
-        The same ``mesh`` object if validation succeeds.
+        The same ``mesh`` object if validation succeeds, or a flipped copy of
+        it when its faces point inward. Use the returned mesh.
 
     Raises
     ------
@@ -82,7 +93,34 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
         )
 
     check_mcfs_sampling(mesh, warn=True)
+    if require_watertight:
+        mesh = _face_outward(mesh)
     return mesh
+
+
+def _face_outward(mesh: tm.Trimesh) -> tm.Trimesh:
+    """Return ``mesh``, or a flipped copy (with a warning) if its faces point inward.
+
+    A closed surface whose triangles all face inward has negative volume. MCFS
+    looks for medial targets on the side the faces point to, so on such a mesh
+    every target lands outside and the skeleton collapses to a dot.
+    """
+    try:
+        volume = float(mesh.volume)
+    except Exception:
+        return mesh
+    if not (volume < 0.0):
+        return mesh
+    flipped = mesh.copy()
+    flipped.invert()
+    warnings.warn(
+        "mesh faces point inward (its volume is negative), a common export "
+        "mistake; pymcfs flipped the triangles of a copy so they point outward. "
+        "Your mesh object is unchanged; fix the source file to silence this warning.",
+        UserWarning,
+        stacklevel=3,
+    )
+    return flipped
 
 
 #: Longest edge, as a fraction of the bounding-box diagonal, above which a mesh
@@ -182,7 +220,7 @@ def load_and_repair(
 
     validate_mcfs_mesh(tri, require_watertight=False)
     try:
-        validate_mcfs_mesh(tri, require_watertight=True)
+        tri = validate_mcfs_mesh(tri, require_watertight=True)
     except ValueError:
         kwargs = dict(repair_kwargs or {})
         kwargs.setdefault("verbose", False)
@@ -192,7 +230,7 @@ def load_and_repair(
             len(tri.faces),
         )
         tri = mgr.repair_mesh(**kwargs)
-        validate_mcfs_mesh(tri, require_watertight=True)
+        tri = validate_mcfs_mesh(tri, require_watertight=True)
     else:
         logger.info(
             "load_and_repair: already MCFS-ready (n=%d f=%d); skipped repair",
