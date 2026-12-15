@@ -60,8 +60,12 @@ skel = resample_skeleton(skel, mode="uniform")
 
 ## Analyze a skeleton
 
+!!! warning "Experimental"
+    Quality scoring is experimental: it may change in any release before 1.0.
+    Import from `pymcfs.experimental`.
+
 ```python
-from pymcfs import analyze_skeleton, score_skeleton
+from pymcfs.experimental import analyze_skeleton, score_skeleton
 
 report = analyze_skeleton(mesh, skel)
 print(report.summary())

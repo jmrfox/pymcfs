@@ -38,10 +38,17 @@ def test_collapse_short_edges_golden_icosphere():
     assert ncoll == 142
     assert V2.shape == (20, 3)
     assert F2.shape == (36, 3)
+    # Exact vertices and exact triangles (corners and winding), but independent
+    # of the order triangles are listed in: trimesh versions list the input
+    # icosphere's faces in different orders, which reorders F2 only.
+    F2 = np.asarray(F2)
+    starts = np.argmin(F2, axis=1)
+    F_canon = np.stack([np.roll(f, -k) for f, k in zip(F2, starts)])
+    F_canon = F_canon[np.lexsort(F_canon.T[::-1])].astype(np.int64)
     digest = hashlib.sha256(
-        np.ascontiguousarray(V2).tobytes() + np.ascontiguousarray(F2).tobytes()
+        np.ascontiguousarray(V2).tobytes() + np.ascontiguousarray(F_canon).tobytes()
     ).hexdigest()
-    assert digest == "d4606e0df03de89e05e39eefa9c33c56d30409eedd63c84f18891b880e00c028"
+    assert digest == "fce1a1eaafa752a146596e5aa5333aa554a9015893bd799197645e76081b8578"
 
 
 def test_collapse_short_edges_carries_pole_valid_by_index():
@@ -194,20 +201,33 @@ def test_contract_mesh_reduces_complexity():
     assert Vt.shape[0] < mesh.vertices.shape[0] or Ft.shape[0] < mesh.faces.shape[0]
 
 
-def test_mcfs_timeout_stops():
+def test_mcfs_timeout_stops(monkeypatch):
+    import pymcfs.mcfs as mcfs_mod
+
     mesh = tm.creation.icosphere(subdivisions=2, radius=1.0)
     mcs = MeanCurvatureFlowSkeletonization(
         mesh,
         attraction_weight=0.1,
         medial_weight=0.0,
         max_iterations=500,
-        timeout_seconds=1e-6,  # expires before the first iteration
+        timeout_seconds=1.0,
         verbose=False,
     )
-    t0 = time.monotonic()
+    # Make the limit expire right after it is set, without racing the real
+    # clock (Windows' clock ticks only every ~15 ms, so a tiny real limit can
+    # still let a fast run converge first).
+    real_monotonic = time.monotonic
+    calls = {"n": 0}
+
+    def fake_monotonic():
+        calls["n"] += 1
+        return real_monotonic() + (0.0 if calls["n"] == 1 else 3600.0)
+
+    monkeypatch.setattr(mcfs_mod.time, "monotonic", fake_monotonic)
+    t0 = real_monotonic()
     with pytest.warns(RuntimeWarning, match="timeout_seconds"):
         mcs.contract_until_convergence()
-    assert time.monotonic() - t0 < 5.0
+    assert real_monotonic() - t0 < 5.0
     assert mcs.stop_reason == "timeout"
     assert not mcs.converged
 

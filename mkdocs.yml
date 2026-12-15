@@ -67,6 +67,7 @@ nav:
       - Refine and quality: guide/quality.md
       - Parameter search: guide/search.md
       - Export and I/O: guide/export.md
+      - Command line: guide/cli.md
   - Algorithm:
       - Overview: algorithm/index.md
       - Robustness: algorithm/robustness.md

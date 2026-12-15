@@ -15,20 +15,25 @@ from pymcfs import (
     prune_short_leaves,
     prune_thick_hubs,
     extend_tips,
+    validate_mcfs_mesh,
+    load_and_repair,
+    read_cg,
+    write_cg,
+    MeshManager,
+    example_mesh,
+)
+
+# Experimental: may change in any release before 1.0.
+from pymcfs.experimental import (
     propose_mcfs_params,
     mesh_mcfs_features,
     search_mcfs_params,
     analyze_skeleton,
     score_skeleton,
-    validate_mcfs_mesh,
-    load_and_repair,
-    read_cg,
-    write_cg,
     SkeletonizeSettings,
     ContractionSettings,
     RefineSettings,
-    MeshManager,
-    example_mesh,
+    McfsParams,
 )
 ```
 

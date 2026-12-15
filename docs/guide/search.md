@@ -1,5 +1,9 @@
 # Parameter search
 
+!!! warning "Experimental"
+    Parameter search (and `parameter_search=True`) is experimental: it may change in any release before 1.0.
+    Import from `pymcfs.experimental`.
+
 When a single profile or proposal is close but not quite right,
 `parameter_search` / `search_mcfs_params` try a **small set of nearby**
 `(attraction_weight, medial_weight)` values and refine-phase settings, then
@@ -23,7 +27,7 @@ the center of the trial grid.
 ## Full result
 
 ```python
-from pymcfs import search_mcfs_params
+from pymcfs.experimental import search_mcfs_params
 
 result = search_mcfs_params(mesh, profile="auto", extend_tips=True)
 print(result.attraction_weight, result.medial_weight)

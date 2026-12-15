@@ -569,9 +569,11 @@ def skeletonize(
     mesh :
         Input closed triangle mesh (``trimesh.Trimesh`` or ``MeshManager``).
     settings :
-        Optional :class:`~pymcfs.config.SkeletonizeSettings` bundle.
+        Optional :class:`~pymcfs.config.SkeletonizeSettings` bundle
+        (experimental; see :mod:`pymcfs.experimental`).
     params :
-        Optional :class:`~pymcfs.params.McfsParams` (overrides settings weights).
+        Optional :class:`~pymcfs.params.McfsParams` (overrides settings
+        weights; experimental).
     attraction_weight, medial_weight :
         Contraction weights. Attraction keeps vertices from sliding too far;
         medial pulls toward interior Voronoi poles. Thin kwargs override
@@ -590,7 +592,8 @@ def skeletonize(
     profile :
         ``None`` / ``\"robust\"`` — gated poles, defaults ``0.5`` / ``5``.
         ``\"starlab\"`` — ungated poles, ``0.1`` / ``0.2`` (parity dumps).
-        ``\"auto\"`` — mesh-conditioned proposal from :func:`pymcfs.params.propose_mcfs_params`.
+        ``\"auto\"`` — mesh-conditioned proposal from :func:`pymcfs.params.propose_mcfs_params`
+        (experimental: the proposal may change before 1.0).
     branching :
         Branching preference when ``profile=\"auto\"``: ``\"sparse\"``
         (default, fewest junctions), ``\"balanced\"``, or ``\"dense\"``.
@@ -638,7 +641,7 @@ def skeletonize(
     parameter_search :
         If True, try a small set of nearby weights and refine-phase settings
         via :func:`pymcfs.search.search_mcfs_params` and return the best
-        skeleton (~4× contraction cost). Default False. Not the same as
+        skeleton (~4× contraction cost; experimental). Default False. Not the same as
         ``resample`` (curve post-processing only).
     max_search_contracts :
         Cap on contraction trials when ``parameter_search`` is True (default 4).

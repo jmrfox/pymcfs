@@ -40,7 +40,8 @@ Each knob is resolved on its own: with `profile="auto"`, setting only
 as given, even if it equals another profile's default.
 
 ```python
-from pymcfs import SkeletonizeSettings, ContractionSettings, skeletonize
+from pymcfs import skeletonize
+from pymcfs.experimental import ContractionSettings, SkeletonizeSettings
 
 settings = SkeletonizeSettings(
     contraction=ContractionSettings(profile="auto", branching="sparse"),
