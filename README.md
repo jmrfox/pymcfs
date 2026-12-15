@@ -1,6 +1,7 @@
 # pymcfs
 
 [![Documentation](https://readthedocs.org/projects/pymcfs/badge/?version=latest)](https://pymcfs.readthedocs.io/en/latest/)
+[![PyPI version](https://img.shields.io/pypi/v/pymcfs)](https://pypi.org/project/pymcfs/)
 
 Mean-curvature flow skeletonization (MCFS) of closed 3D triangle meshes in Python.
 Inspired by CGAL Triangulated Surface Mesh Skeletonization and Tagliasacchi et al.
