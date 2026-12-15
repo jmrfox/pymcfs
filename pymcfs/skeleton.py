@@ -659,7 +659,10 @@ def skeletonize(
     tip_clearance_frac, tip_cone_deg :
         Tip-extension clearance and cone half-angle.
     validate :
-        Run mesh validation before contraction.
+        Run mesh validation before contraction (see
+        :func:`pymcfs.validate.validate_mcfs_mesh`). With ``False`` no input
+        checks run at all, so an inside-out mesh is not flipped and gives a
+        wrong skeleton.
     parameter_search :
         If True, try a small set of nearby weights and refine-phase settings
         via :func:`pymcfs.search.search_mcfs_params` and return the best
