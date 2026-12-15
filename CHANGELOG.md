@@ -7,6 +7,20 @@ change the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- The `cholmod` extra now skips scikit-sparse on native Windows, where it has
+  no prebuilt wheel and failed to build. `pip install "pymcfs[cholmod,viz]"`
+  now succeeds on Windows and pymcfs uses SciPy SuperLU there, as it already
+  did whenever scikit-sparse was missing.
+
+### Documentation
+
+- README and install docs state that pymcfs requires Python 3.12 or newer.
+- Install guidance is split by platform: `pymcfs[cholmod,viz]` on Linux,
+  macOS and WSL (needs SuiteSparse), `pymcfs[viz]` on native Windows. CHOLMOD
+  is described as an optional speed-up.
+
 ## [0.1.0]
 
 First release on PyPI.

@@ -17,18 +17,36 @@ Inspired by CGAL Triangulated Surface Mesh Skeletonization and Tagliasacchi et a
 
 ## Install
 
+Requires Python 3.12 or newer.
+
 ```bash
 pip install pymcfs
-pip install "pymcfs[cholmod,viz]"   # recommended extras
+```
 
-# or with uv in this repo:
+Optional extras:
+
+```bash
+# Linux, macOS or WSL: CHOLMOD speed-up plus plotting
+# (needs the SuiteSparse library first, e.g. `sudo apt install libsuitesparse-dev`)
+pip install "pymcfs[cholmod,viz]"
+
+# Native Windows: plotting only
+pip install "pymcfs[viz]"
+```
+
+The `cholmod` extra is an optional speed-up for large meshes. Without it,
+pymcfs uses SciPy's built-in solver and gives the same results. On native
+Windows the `cholmod` extra installs nothing (scikit-sparse has no Windows
+build); use WSL if you want CHOLMOD on a Windows machine.
+
+From a checkout of this repo, with [uv](https://docs.astral.sh/uv/):
+
+```bash
 uv sync                       # core
-uv sync --extra cholmod       # recommended on Linux/WSL
+uv sync --extra cholmod       # CHOLMOD (Linux/macOS/WSL)
 uv sync --extra viz           # plotly / matplotlib
 uv sync --group docs          # mkdocs + API autodoc
 ```
-
-System dependency for CHOLMOD: `sudo apt install libsuitesparse-dev`.
 
 ## Quick start
 

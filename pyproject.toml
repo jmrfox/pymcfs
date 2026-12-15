@@ -92,8 +92,10 @@ viz = [
 test = [
     "pytest>=8.4.2",
 ]
+# scikit-sparse has no Windows wheel and needs SuiteSparse to build, so the
+# extra is a no-op on native Windows (pymcfs falls back to SciPy SuperLU).
 cholmod = [
-    "scikit-sparse>=0.4",
+    "scikit-sparse>=0.4; sys_platform != 'win32'",
 ]
 # Embree ray backend for pole gating. Single precision: only accurate for
 # meshes at unit-ish scale near the origin, and requires fast_gating=True.
