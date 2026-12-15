@@ -37,3 +37,23 @@ def test_spd_solve_cholmod():
     assert backend == "cholmod"
     resid = AtA @ X - rhs
     assert float(np.linalg.norm(resid)) < 1e-8
+
+
+def test_cholmod_failure_warns_once_and_falls_back(monkeypatch):
+    import warnings
+
+    import pymcfs.spd_solve as spd
+
+    def broken_cho_factor(_A):
+        raise TypeError("unexpected API")
+
+    monkeypatch.setattr(spd, "_cholmod_cho_factor", broken_cho_factor)
+    monkeypatch.setattr(spd, "_cholmod_failure_warned", False)
+    AtA, rhs = _random_spd()
+    with pytest.warns(RuntimeWarning, match="CHOLMOD solve failed"):
+        X, backend = solve_spd_ata(AtA, rhs, use_cholmod=True)
+    assert backend == "superlu"
+    assert float(np.linalg.norm(AtA @ X - rhs)) < 1e-8
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        solve_spd_ata(AtA, rhs, use_cholmod=True)  # second failure is silent

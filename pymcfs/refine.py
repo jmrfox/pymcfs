@@ -6,72 +6,115 @@ Resample only changes node density along chains — it does not re-contract.
 from __future__ import annotations
 
 import logging
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import networkx as nx
 import numpy as np
+
+if TYPE_CHECKING:
+    import trimesh as tm
+
+    from .skeleton import Skeleton
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
 ResampleMode = Literal["uniform", "compress"]
 
-def _compress_degree_two_chains(G: nx.Graph) -> nx.Graph:
-    """Compress sequences of degree-2 nodes into single edges connecting junctions.
+def _path_length(G: nx.Graph, path: list[int]) -> float:
+    return float(sum(_edge_euclidean(G, a, b) for a, b in zip(path[:-1], path[1:])))
 
-    - Junctions are nodes with degree != 2; degree-1 leaves and degree>=3 junctions remain.
-    - Chains between junctions become a single edge with weight equal to the sum of
-      intermediate edge weights. Node positions for junctions are preserved.
-    - If the entire graph is a single cycle (all degree==2), return G unchanged.
+
+def _min_chain_segments(path: list[int], seen_pairs: set[tuple[int, int]]) -> int:
+    """Fewest edges a chain may be reduced to without merging it into another.
+
+    In a simple graph a chain that returns to its start terminal needs at least
+    three edges to stay a loop, and a second chain between the same two
+    terminals needs at least two (otherwise it would coincide with the first).
+    """
+    a, b = path[0], path[-1]
+    if a == b:
+        return 3
+    return 2 if _edge_key(a, b) in seen_pairs else 1
+
+
+def _compress_degree_two_chains(G: nx.Graph) -> nx.Graph:
+    """Compress chains of degree-2 nodes into single edges between junctions/leaves.
+
+    - Junctions (degree >= 3), leaves (degree 1) and isolated nodes are kept with
+      their positions.
+    - Each chain between two terminals becomes one edge whose ``weight`` is the
+      chain's arc length.
+    - Loops are preserved: a chain that returns to its own start keeps two
+      intermediate nodes (a triangle), and a further chain between an already
+      connected pair keeps one, so the cycle count of the graph never drops.
+    - Components that are a pure cycle (no terminals) are left unchanged.
     """
     if G.number_of_nodes() == 0:
         return G
-    deg = dict(G.degree())
-    junctions = [n for n, d in deg.items() if d != 2]
-    if len(junctions) == 0:
-        # likely a pure cycle; leave as-is
-        return G
 
     NG = nx.Graph()
-    # Copy junction nodes with positions
-    for n in junctions:
-        NG.add_node(n, pos=np.array(G.nodes[n]["pos"]))
 
-    visited: set[tuple[int, int]] = set()
-    for u in junctions:
-        for v in G.neighbors(u):
-            if (u, v) in visited or (v, u) in visited:
-                continue
-            path_len = float(G[u][v].get("weight", np.linalg.norm(G.nodes[u]["pos"] - G.nodes[v]["pos"])) )
-            prev = u
-            curr = v
-            visited.add((u, v))
-            # Walk forward through degree-2 nodes
-            while deg.get(curr, 0) == 2 and curr not in junctions:
-                nbrs = list(G.neighbors(curr))
-                nxt = nbrs[0] if nbrs[1] == prev else nbrs[1]
-                path_len += float(G[curr][nxt].get("weight", np.linalg.norm(G.nodes[curr]["pos"] - G.nodes[nxt]["pos"])) )
-                prev, curr = curr, nxt
-                visited.add((prev, curr))
+    def add_node(n: int) -> None:
+        if n not in NG:
+            NG.add_node(n, pos=np.asarray(G.nodes[n]["pos"], dtype=float).copy())
 
-            # Now curr is a junction (or leaf)
-            a, b = u, curr
-            if a == b:
-                continue
-            w = path_len
-            # Ensure nodes exist
-            if a not in NG:
-                NG.add_node(a, pos=np.array(G.nodes[a]["pos"]))
-            if b not in NG:
-                NG.add_node(b, pos=np.array(G.nodes[b]["pos"]))
-            if NG.has_edge(a, b):
-                # keep minimal weight if duplicate, though duplicates should be rare
-                if w < NG[a][b]["weight"]:
-                    NG[a][b]["weight"] = w
-            else:
-                NG.add_edge(a, b, weight=w)
+    for n, d in G.degree():
+        if d != 2:
+            add_node(n)
+
+    chains = _iter_skeleton_chains(G)
+    # Shortest chains first, so a direct junction-junction edge claims the
+    # single-edge slot and longer parallel chains keep an intermediate node.
+    open_chains = sorted((p for p, closed in chains if not closed), key=len)
+    seen_pairs: set[tuple[int, int]] = set()
+    for path in open_chains:
+        k = _min_chain_segments(path, seen_pairs)
+        seen_pairs.add(_edge_key(path[0], path[-1]))
+        keep = _pick_chain_indices(G, path, k)
+        for i, j in zip(keep[:-1], keep[1:]):
+            u, v = path[i], path[j]
+            add_node(u)
+            add_node(v)
+            NG.add_edge(u, v, weight=_path_length(G, path[i : j + 1]))
+
+    for path, closed in chains:
+        if not closed:
+            continue
+        for n in path:
+            add_node(n)
+        for u, v in zip(path, path[1:] + path[:1]):
+            NG.add_edge(u, v, weight=_edge_euclidean(G, u, v))
 
     return NG
+
+
+def _pick_chain_indices(G: nx.Graph, path: list[int], k: int) -> list[int]:
+    """Indices into ``path`` splitting it into ``k`` arc-length-even pieces.
+
+    Always includes both ends; intermediate indices are distinct original nodes.
+    """
+    last = len(path) - 1
+    k = max(1, min(k, last))
+    if k == 1:
+        return [0, last]
+    seg = [_edge_euclidean(G, a, b) for a, b in zip(path[:-1], path[1:])]
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    total = float(cum[-1])
+    picks = [0]
+    for m in range(1, k):
+        target = total * m / k
+        idx = int(np.argmin(np.abs(cum - target))) if total > 0 else m
+        # Keep indices strictly increasing and leave room for the remaining picks.
+        idx = max(idx, picks[-1] + 1)
+        idx = min(idx, last - (k - m))
+        picks.append(idx)
+    picks.append(last)
+    return picks
+
+
+def _edge_key(a: int, b: int) -> tuple[int, int]:
+    return (a, b) if a < b else (b, a)
 
 
 def _edge_euclidean(G: nx.Graph, u: int, v: int) -> float:
@@ -99,46 +142,53 @@ def _skeleton_bbox_diagonal(G: nx.Graph) -> float:
 
 
 def _iter_skeleton_chains(G: nx.Graph) -> list[tuple[list[int], bool]]:
-    """Yield ``(node_path, closed)`` chains between terminals, or closed cycles."""
-    if G.number_of_nodes() == 0:
+    """Split a curve graph into chains; every edge belongs to exactly one chain.
+
+    Returns ``(node_path, closed)`` pairs:
+
+    - open chains run from a terminal (degree != 2) through degree-2 nodes to the
+      next terminal; a chain may end at its own start (a loop on a junction);
+    - closed chains are whole components in which every node has degree 2
+      (``node_path`` lists each node once; the closing edge is implied).
+    """
+    if G.number_of_edges() == 0:
         return []
     deg = dict(G.degree())
-    terminals = {n for n, d in deg.items() if d != 2}
     chains: list[tuple[list[int], bool]] = []
     visited: set[tuple[int, int]] = set()
 
-    def edge_key(a: int, b: int) -> tuple[int, int]:
-        return (a, b) if a < b else (b, a)
+    def next_along(prev: int, curr: int) -> int:
+        return next(x for x in G.neighbors(curr) if x != prev)
 
-    if not terminals:
-        # Pure cycle component(s): emit one closed loop per connected component.
-        for comp in nx.connected_components(G):
-            sub = G.subgraph(comp)
-            if sub.number_of_edges() == 0:
-                continue
-            start = next(iter(sub.nodes))
-            cycle_edges = nx.find_cycle(sub, source=start)
-            path = [u for u, _v in cycle_edges]
-            chains.append((path, True))
-        return chains
-
-    for t in terminals:
+    for t in G.nodes:
+        if deg[t] == 2:
+            continue
         for nbr in G.neighbors(t):
-            ek = edge_key(t, nbr)
-            if ek in visited:
+            if _edge_key(t, nbr) in visited:
                 continue
+            visited.add(_edge_key(t, nbr))
             path = [t, nbr]
-            visited.add(ek)
             prev, curr = t, nbr
-            while deg.get(curr, 0) == 2:
-                nxts = [x for x in G.neighbors(curr) if x != prev]
-                if not nxts:
-                    break
-                nxt = nxts[0]
-                visited.add(edge_key(curr, nxt))
+            while deg[curr] == 2:
+                nxt = next_along(prev, curr)
+                visited.add(_edge_key(curr, nxt))
                 path.append(nxt)
                 prev, curr = curr, nxt
             chains.append((path, False))
+
+    # Edges not reached from any terminal form pure-cycle components.
+    for u, v in G.edges:
+        if _edge_key(u, v) in visited:
+            continue
+        visited.add(_edge_key(u, v))
+        path = [u]
+        prev, curr = u, v
+        while curr != u:
+            path.append(curr)
+            nxt = next_along(prev, curr)
+            visited.add(_edge_key(curr, nxt))
+            prev, curr = curr, nxt
+        chains.append((path, True))
     return chains
 
 
@@ -147,8 +197,13 @@ def _resample_polyline_arc_length(
     spacing: float,
     *,
     closed: bool = False,
+    min_segments: int = 1,
 ) -> np.ndarray:
-    """Resample a polyline (or closed loop) to roughly uniform arc-length spacing."""
+    """Resample a polyline (or closed loop) to roughly uniform arc-length spacing.
+
+    ``min_segments`` sets a floor on the number of output segments (open curves),
+    used to keep short loops from collapsing onto a single edge.
+    """
     P = np.asarray(points, dtype=float)
     if P.ndim != 2 or P.shape[0] == 0:
         return P.copy()
@@ -170,7 +225,7 @@ def _resample_polyline_arc_length(
         n_segs = max(3, int(np.ceil(total / spacing - 1e-12)))
         targets = (np.arange(n_segs, dtype=float) * (total / n_segs)) % total
     else:
-        n_segs = max(1, int(np.ceil(total / spacing - 1e-12)))
+        n_segs = max(1, int(min_segments), int(np.ceil(total / spacing - 1e-12)))
         targets = np.linspace(0.0, total, n_segs + 1)
 
     # Extend for interpolation lookup on open curves; for closed, wrap.
@@ -215,6 +270,7 @@ def _resample_chains_uniform(G: nx.Graph, spacing: float) -> nx.Graph:
         return G
 
     NG = nx.Graph()
+    seen_pairs: set[tuple[int, int]] = set()
     node_map: dict[int, int] = {}
 
     def ensure_terminal(n: int) -> int:
@@ -227,7 +283,13 @@ def _resample_chains_uniform(G: nx.Graph, spacing: float) -> nx.Graph:
 
     for path, closed in chains:
         pts = np.asarray([G.nodes[n]["pos"] for n in path], dtype=float)
-        sampled = _resample_polyline_arc_length(pts, spacing, closed=closed)
+        min_segments = 1
+        if not closed:
+            min_segments = _min_chain_segments(path, seen_pairs)
+            seen_pairs.add(_edge_key(path[0], path[-1]))
+        sampled = _resample_polyline_arc_length(
+            pts, spacing, closed=closed, min_segments=min_segments
+        )
         if closed:
             ids = []
             for pos in sampled:
@@ -254,6 +316,11 @@ def _resample_chains_uniform(G: nx.Graph, spacing: float) -> nx.Graph:
                 continue
             w = float(np.linalg.norm(NG.nodes[a]["pos"] - NG.nodes[b]["pos"]))
             NG.add_edge(a, b, weight=w)
+
+    # Isolated nodes belong to no chain; keep them.
+    for n, d in G.degree():
+        if d == 0:
+            ensure_terminal(n)
 
     return NG
 
@@ -355,25 +422,11 @@ def resample_skeleton(
     -------
     Skeleton
     """
-    from .skeleton import Skeleton
 
     G = resample_skeleton_graph(
         skeleton.graph, mode=mode, spacing=spacing, spacing_frac=spacing_frac
     )
-    mapping = {n: i for i, n in enumerate(G.nodes)}
-    if mapping:
-        G = nx.relabel_nodes(G, mapping, copy=True)
-    nodes_arr = (
-        np.array([G.nodes[n]["pos"] for n in G.nodes], dtype=float)
-        if G.number_of_nodes()
-        else np.zeros((0, 3))
-    )
-    edges_arr = (
-        np.array([[u, v] for u, v in G.edges], dtype=int)
-        if G.number_of_edges()
-        else np.zeros((0, 2), dtype=int)
-    )
-    return Skeleton(nodes=nodes_arr, edges=edges_arr, graph=G)
+    return _skeleton_from_relabeled_graph(G, like=skeleton)
 
 
 def prune_exterior_graph(
@@ -462,13 +515,15 @@ def prune_exterior_branches(
     --------
     prune_exterior_graph
     """
-    from .skeleton import Skeleton
 
     G, _n = prune_exterior_graph(skeleton.graph, mesh, fast=fast)
-    return _skeleton_from_relabeled_graph(G)
+    return _skeleton_from_relabeled_graph(G, like=skeleton)
 
 
-def _skeleton_from_relabeled_graph(G: nx.Graph) -> "Skeleton":
+def _skeleton_from_relabeled_graph(
+    G: nx.Graph, like: "Skeleton | None" = None
+) -> "Skeleton":
+    """Densely relabel ``G`` into a Skeleton, keeping ``like``'s run status."""
     from .skeleton import Skeleton
 
     mapping = {n: i for i, n in enumerate(G.nodes)}
@@ -484,7 +539,13 @@ def _skeleton_from_relabeled_graph(G: nx.Graph) -> "Skeleton":
         if G.number_of_edges()
         else np.zeros((0, 2), dtype=int)
     )
-    return Skeleton(nodes=nodes_arr, edges=edges_arr, graph=G)
+    return Skeleton(
+        nodes=nodes_arr,
+        edges=edges_arr,
+        graph=G,
+        converged=None if like is None else like.converged,
+        stop_reason=None if like is None else like.stop_reason,
+    )
 
 
 def _leaf_branch_to_junction(G: nx.Graph, leaf: int) -> tuple[list, object | None, float]:
@@ -644,7 +705,7 @@ def prune_short_leaves(
     G, _n = prune_short_leaves_graph(
         skeleton.graph, mesh, length_scale=float(length_scale)
     )
-    return _skeleton_from_relabeled_graph(G)
+    return _skeleton_from_relabeled_graph(G, like=skeleton)
 
 
 def _mesh_bbox_diag(mesh: "tm.Trimesh") -> float:
@@ -816,7 +877,7 @@ def prune_thick_hubs(
         hub_degree_min=int(hub_degree_min),
         hub_radius_frac=float(hub_radius_frac),
     )
-    return _skeleton_from_relabeled_graph(G)
+    return _skeleton_from_relabeled_graph(G, like=skeleton)
 
 
 def _pull_inside(
@@ -1117,4 +1178,4 @@ def extend_tips(
         n_cone=int(n_cone),
         seed=int(seed),
     )
-    return _skeleton_from_relabeled_graph(G)
+    return _skeleton_from_relabeled_graph(G, like=skeleton)

@@ -1,10 +1,31 @@
 [project]
 name = "pymcfs"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Mean-curvature-flow skeletonization for triangle meshes"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Jordan M. R. Fox" }]
 requires-python = ">=3.12"
+keywords = [
+    "skeletonization",
+    "curve skeleton",
+    "mean curvature flow",
+    "mesh",
+    "geometry processing",
+    "medial axis",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
 dependencies = [
     "networkx>=3.5",
     "numba>=0.66.0",
@@ -14,12 +35,24 @@ dependencies = [
     "trimesh>=4.8.1",
 ]
 
+[project.urls]
+Homepage = "https://github.com/jmrfox/pymcfs"
+Documentation = "https://pymcfs.readthedocs.io/en/latest/"
+Repository = "https://github.com/jmrfox/pymcfs"
+Issues = "https://github.com/jmrfox/pymcfs/issues"
+
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "pymcfs/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["pymcfs"]
+# The Starlab parity harness reads dev/fixtures/ from a source checkout, so it
+# is only useful in the repository (tests and dev scripts), not when installed.
+exclude = ["pymcfs/parity.py"]
 
 [tool.hatch.build.targets.sdist]
 only-include = [

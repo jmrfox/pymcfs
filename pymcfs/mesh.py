@@ -3,12 +3,12 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-import multiprocessing
-import traceback
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import trimesh
+
+from .viz import require_matplotlib_pyplot, require_plotly
 
 # Module-level logger
 logger = logging.getLogger(__name__)
@@ -1141,22 +1141,23 @@ class MeshManager:
 
         Returns
         -------
-        figure or None
-            Backend-dependent figure, or None if visualization fails.
+        figure
+            Backend-dependent figure.
+
+        Raises
+        ------
+        ImportError
+            If the plotting library is not installed (``pymcfs[viz]``).
         """
         if backend == "auto":
-            # Try plotly first, then fallback to others
-            try:
-                import plotly.graph_objects as go
+            # Prefer plotly, then matplotlib; if neither is installed the plotly
+            # path raises an ImportError explaining how to install them.
+            from importlib.util import find_spec
 
+            if find_spec("plotly") is None and find_spec("matplotlib") is not None:
+                backend = "matplotlib"
+            else:
                 backend = "plotly"
-            except ImportError:
-                try:
-                    import matplotlib.pyplot as plt
-
-                    backend = "matplotlib"
-                except ImportError:
-                    backend = "plotly"
 
         if backend == "plotly":
             return self._visualize_mesh_plotly(
@@ -1173,125 +1174,109 @@ class MeshManager:
         self, title, color, show_axes, show_wireframe, width=800, height=600
     ):
         """Plotly-based mesh visualization."""
-        try:
-            import plotly.graph_objects as go
+        go = require_plotly()
 
-            vertices = self.mesh.vertices
-            faces = self.mesh.faces
+        vertices = self.mesh.vertices
+        faces = self.mesh.faces
 
-            # Create mesh trace
-            mesh_trace = go.Mesh3d(
-                x=vertices[:, 0],
-                y=vertices[:, 1],
-                z=vertices[:, 2],
-                i=faces[:, 0],
-                j=faces[:, 1],
-                k=faces[:, 2],
-                opacity=0.8,
-                color=color,
-                name="Mesh",
-            )
+        # Create mesh trace
+        mesh_trace = go.Mesh3d(
+            x=vertices[:, 0],
+            y=vertices[:, 1],
+            z=vertices[:, 2],
+            i=faces[:, 0],
+            j=faces[:, 1],
+            k=faces[:, 2],
+            opacity=0.8,
+            color=color,
+            name="Mesh",
+        )
 
-            fig = go.Figure(data=[mesh_trace])
+        fig = go.Figure(data=[mesh_trace])
 
-            # Add wireframe if requested
-            if show_wireframe:
-                # Create wireframe edges
-                edge_trace = []
-                for face in faces:
-                    for i in range(3):
-                        v1, v2 = face[i], face[(i + 1) % 3]
-                        edge_trace.extend(
-                            [
-                                vertices[v1][0],
-                                vertices[v2][0],
-                                None,
-                                vertices[v1][1],
-                                vertices[v2][1],
-                                None,
-                                vertices[v1][2],
-                                vertices[v2][2],
-                                None,
-                            ]
-                        )
-
-                if edge_trace:
-                    fig.add_trace(
-                        go.Scatter3d(
-                            x=edge_trace[::3],
-                            y=edge_trace[1::3],
-                            z=edge_trace[2::3],
-                            mode="lines",
-                            line=dict(color="black", width=1),
-                            name="Wireframe",
-                        )
+        # Add wireframe if requested
+        if show_wireframe:
+            # Create wireframe edges
+            edge_trace = []
+            for face in faces:
+                for i in range(3):
+                    v1, v2 = face[i], face[(i + 1) % 3]
+                    edge_trace.extend(
+                        [
+                            vertices[v1][0],
+                            vertices[v2][0],
+                            None,
+                            vertices[v1][1],
+                            vertices[v2][1],
+                            None,
+                            vertices[v1][2],
+                            vertices[v2][2],
+                            None,
+                        ]
                     )
 
-            # Configure layout
-            fig.update_layout(
-                title=title,
-                autosize=False,
-                width=width,
-                height=height,
-                scene=dict(
-                    aspectmode="data",
-                    xaxis=dict(visible=show_axes),
-                    yaxis=dict(visible=show_axes),
-                    zaxis=dict(visible=show_axes),
-                ),
-            )
+            if edge_trace:
+                fig.add_trace(
+                    go.Scatter3d(
+                        x=edge_trace[::3],
+                        y=edge_trace[1::3],
+                        z=edge_trace[2::3],
+                        mode="lines",
+                        line=dict(color="black", width=1),
+                        name="Wireframe",
+                    )
+                )
 
-            return fig
+        # Configure layout
+        fig.update_layout(
+            title=title,
+            autosize=False,
+            width=width,
+            height=height,
+            scene=dict(
+                aspectmode="data",
+                xaxis=dict(visible=show_axes),
+                yaxis=dict(visible=show_axes),
+                zaxis=dict(visible=show_axes),
+            ),
+        )
 
-        except ImportError:
-            logger.warning("Plotly not available")
-            return None
-        except Exception as e:
-            logger.warning("Plotly visualization failed: %s", e)
-            return None
+        return fig
 
     def _visualize_mesh_matplotlib(self, title, color, show_axes, show_wireframe):
         """Matplotlib-based mesh visualization."""
-        try:
-            import matplotlib.pyplot as plt
-            from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+        plt = require_matplotlib_pyplot()
+        from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
-            fig = plt.figure(figsize=(10, 8))
-            ax = fig.add_subplot(111, projection="3d")
+        fig = plt.figure(figsize=(10, 8))
+        ax = fig.add_subplot(111, projection="3d")
 
-            vertices = self.mesh.vertices
-            faces = self.mesh.faces
+        vertices = self.mesh.vertices
+        faces = self.mesh.faces
 
-            # Create mesh surface
-            poly3d = Poly3DCollection(
-                vertices[faces],
-                alpha=0.7,
-                facecolor=color,
-                edgecolor="black" if show_wireframe else None,
-            )
-            ax.add_collection3d(poly3d)
+        # Create mesh surface
+        poly3d = Poly3DCollection(
+            vertices[faces],
+            alpha=0.7,
+            facecolor=color,
+            edgecolor="black" if show_wireframe else None,
+        )
+        ax.add_collection3d(poly3d)
 
-            ax.set_xlim(vertices[:, 0].min(), vertices[:, 0].max())
-            ax.set_ylim(vertices[:, 1].min(), vertices[:, 1].max())
-            ax.set_zlim(vertices[:, 2].min(), vertices[:, 2].max())
+        ax.set_xlim(vertices[:, 0].min(), vertices[:, 0].max())
+        ax.set_ylim(vertices[:, 1].min(), vertices[:, 1].max())
+        ax.set_zlim(vertices[:, 2].min(), vertices[:, 2].max())
 
-            ax.set_xlabel("X")
-            ax.set_ylabel("Y")
-            ax.set_zlabel("Z")
-            ax.set_title(title)
+        ax.set_xlabel("X")
+        ax.set_ylabel("Y")
+        ax.set_zlabel("Z")
+        ax.set_title(title)
 
-            if not show_axes:
-                ax.set_axis_off()
+        if not show_axes:
+            ax.set_axis_off()
 
-            plt.tight_layout()
-            return fig
-
-        except ImportError:
-            logger.warning("Matplotlib not available")
-            return None
-        except Exception as e:
-            logger.warning("Matplotlib visualization failed: %s", e)
-            return None
+        plt.tight_layout()
+        return fig
 
     def visualize_mesh_slice_interactive(
         self,
@@ -1301,7 +1286,7 @@ class MeshManager:
         slice_color: str = "red",
         mesh_color: str = "lightblue",
         mesh_opacity: float = 0.3,
-    ) -> Optional[object]:
+    ) -> object:
         """Interactive 3D mesh view with a controllable z-slice plane (Plotly).
 
         Parameters
@@ -1321,14 +1306,15 @@ class MeshManager:
 
         Returns
         -------
-        plotly.graph_objects.Figure or None
-            Figure with slider, or None if Plotly is unavailable.
+        plotly.graph_objects.Figure
+            Figure with slider.
+
+        Raises
+        ------
+        ImportError
+            If Plotly is not installed (``pymcfs[viz]``).
         """
-        try:
-            import plotly.graph_objects as go
-        except ImportError:
-            logger.warning("Plotly is required for interactive visualization")
-            return None
+        go = require_plotly()
 
         mesh = self.mesh
 
@@ -1554,17 +1540,18 @@ class MeshManager:
 
         Returns
         -------
-        plotly.graph_objects.Figure or None
-            Subplot grid, or None if Plotly is unavailable.
-        """
-        try:
-            import math
+        plotly.graph_objects.Figure
+            Subplot grid.
 
-            import plotly.graph_objects as go
-            from plotly.subplots import make_subplots
-        except ImportError:
-            logger.warning("Plotly not available for slice grid visualization")
-            return None
+        Raises
+        ------
+        ImportError
+            If Plotly is not installed (``pymcfs[viz]``).
+        """
+        import math
+
+        go = require_plotly()
+        from plotly.subplots import make_subplots
 
         mesh = self.mesh
 
@@ -1631,7 +1618,7 @@ class MeshManager:
                 fig.update_xaxes(title_text="X", row=row, col=col)
                 fig.update_yaxes(title_text="Y", row=row, col=col)
 
-            except Exception as e:
+            except Exception:
                 # If slicing fails, just leave subplot empty
                 pass
 

@@ -52,7 +52,7 @@ def points_inside_mesh(
     return np.asarray(intersector.contains_points(points), dtype=bool)
 
 
-def compute_voronoi_poles(mesh: tm.Trimesh, *, use_vertex_normals: bool = True) -> tuple[np.ndarray, np.ndarray]:
+def compute_voronoi_poles(mesh: tm.Trimesh) -> tuple[np.ndarray, np.ndarray]:
     """Compute per-vertex medial (inner Voronoi) poles for contraction guidance.
 
     A Voronoi pole is a point in the vertex's Voronoi cell chosen as a
@@ -63,9 +63,6 @@ def compute_voronoi_poles(mesh: tm.Trimesh, *, use_vertex_normals: bool = True) 
     ----------
     mesh :
         Input triangle mesh.
-    use_vertex_normals :
-        Currently unused for branching (both paths use ``mesh.vertex_normals``);
-        retained for API compatibility with older call sites.
 
     Returns
     -------
@@ -87,11 +84,8 @@ def compute_voronoi_poles(mesh: tm.Trimesh, *, use_vertex_normals: bool = True) 
     if n == 0:
         return P.copy(), np.zeros((0,), dtype=float)
 
-    # Vertex normals (unit)
-    if use_vertex_normals and mesh.vertex_normals is not None:
-        N = np.asarray(mesh.vertex_normals, dtype=float).copy()
-    else:
-        N = np.asarray(mesh.vertex_normals, dtype=float).copy()
+    # Unit vertex normals
+    N = np.asarray(mesh.vertex_normals, dtype=float).copy()
     norms = np.linalg.norm(N, axis=1)
     norms = np.where(norms > 0, norms, 1.0)
     N = N / norms[:, None]

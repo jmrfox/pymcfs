@@ -19,17 +19,22 @@ class ContractionSettings:
     Attraction weight pulls vertices toward their current positions (stability).
     Medial weight pulls toward Voronoi poles (approximate medial-axis targets
     inside the volume) so the contracted surface stays centered.
+
+    ``attraction_weight`` / ``medial_weight`` left as ``None`` take the
+    ``profile``'s values (robust 0.5 / 5.0, starlab 0.1 / 0.2, auto: proposed
+    from the mesh); any value set explicitly is used as given.
+    ``timeout_seconds=None`` means no time limit.
     """
 
-    attraction_weight: float = 0.5
-    medial_weight: float = 5.0
+    attraction_weight: float | None = None
+    medial_weight: float | None = None
     profile: McfsProfile | None = None
     branching: BranchingPreference = "sparse"
     gate_exterior_poles: bool | None = None
     fast_gating: bool = False
     use_cholmod: bool | None = None
     max_iterations: int = 500
-    timeout_seconds: float | None = 120.0
+    timeout_seconds: float | None = None
     min_edge_length: float | None = None
     max_triangle_angle: float = 110.0
     area_variation_factor: float = 1e-4

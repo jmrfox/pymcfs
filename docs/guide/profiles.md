@@ -35,6 +35,10 @@ When several sources set the same knob, the winner is:
 3. `settings=` (`SkeletonizeSettings` / nested contraction + refine)
 4. Profile defaults (`robust` / `starlab` / `auto` proposal)
 
+Each knob is resolved on its own: with `profile="auto"`, setting only
+`medial_weight` keeps the proposed `attraction_weight`. A value you set is used
+as given, even if it equals another profile's default.
+
 ```python
 from pymcfs import SkeletonizeSettings, ContractionSettings, skeletonize
 

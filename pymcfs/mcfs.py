@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
+import warnings
 from dataclasses import dataclass, field
 
 import networkx as nx
@@ -27,32 +28,6 @@ logger.addHandler(logging.NullHandler())
 
 def _edge_key(u: int, v: int) -> tuple[int, int]:
     return (u, v) if u < v else (v, u)
-
-
-def _stitch_skeleton_components(G: nx.Graph, *, max_bridge: float) -> nx.Graph:
-    """Connect fragmented skeleton CCs by nearest-node bridges under ``max_bridge``."""
-    if G.number_of_nodes() == 0:
-        return G
-    G = G.copy()
-    while True:
-        comps = list(nx.connected_components(G))
-        if len(comps) <= 1:
-            break
-        best = None  # (dist, u, v)
-        for i, ci in enumerate(comps):
-            for cj in comps[i + 1 :]:
-                for u in ci:
-                    pu = np.asarray(G.nodes[u]["pos"], dtype=float)
-                    for v in cj:
-                        pv = np.asarray(G.nodes[v]["pos"], dtype=float)
-                        d = float(np.linalg.norm(pu - pv))
-                        if d <= max_bridge and (best is None or d < best[0]):
-                            best = (d, u, v)
-        if best is None:
-            break
-        d, u, v = best
-        G.add_edge(u, v, weight=d)
-    return G
 
 
 def meso_surface_to_curve_graph(
@@ -243,7 +218,10 @@ class MeanCurvatureFlowSkeletonization:
     area_variation_factor :
         Relative area change vs initial area for convergence.
     max_iterations, timeout_seconds :
-        Hard stop criteria.
+        Hard stop criteria (default 500 iterations, no time limit; a
+        ``timeout_seconds`` of ``None`` or ``<= 0`` means no limit). Stopping on
+        either before converging emits a ``RuntimeWarning``; see
+        :attr:`stop_reason`.
     max_vertex_growth :
         Abort contraction when ``n > max_vertex_growth * n0`` (remesh blow-up).
         ``None`` or ``<= 0`` disables the guard. Default ``4.0`` (successful
@@ -283,7 +261,7 @@ class MeanCurvatureFlowSkeletonization:
     max_triangle_angle: float = 110.0
     area_variation_factor: float = 1e-4
     max_iterations: int = 500
-    timeout_seconds: float | None = 120.0
+    timeout_seconds: float | None = None
     max_vertex_growth: float | None = 4.0
     pinned_attraction_floor: float = 1e-7
     validate: bool = True
@@ -309,6 +287,12 @@ class MeanCurvatureFlowSkeletonization:
     _iter: int = field(init=False, default=0, repr=False)
     _bbox0: np.ndarray = field(init=False, repr=False)
     aborted_remesh_growth: bool = field(init=False, default=False, repr=False)
+    stop_reason: str | None = field(init=False, default=None)
+
+    @property
+    def converged(self) -> bool:
+        """True if the last contraction run converged (see :attr:`stop_reason`)."""
+        return self.stop_reason in ("converged", "empty")
     area_overshoot_seen: bool = field(init=False, default=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -755,11 +739,23 @@ class MeanCurvatureFlowSkeletonization:
         n0 = max(int(self._n0), 1)
         return float(self._n_max) / float(n0)
 
-    def contract_until_convergence(self) -> int:
+    def contract_until_convergence(self, *, warn: bool = True) -> int:
         """Iterate ``contract`` until area change is small, max iterations, or timeout.
 
         Also aborts when vertex count exceeds ``max_vertex_growth * n0`` (remesh
         blow-up from aggressive medial pull / obtuse splits).
+
+        Sets :attr:`stop_reason` to ``"converged"``, ``"empty"`` (no faces
+        left), ``"timeout"``, ``"max_iterations"`` or ``"remesh_growth"``. For
+        the last three the meso-skeleton is only partly contracted, so a curve
+        skeleton built from it may be incomplete; with ``warn=True`` (default)
+        a ``RuntimeWarning`` says so. Parameter search passes ``warn=False``
+        for candidates it scores itself.
+
+        Returns
+        -------
+        int
+            Number of iterations run.
         """
         if self.timeout_seconds is not None and self.timeout_seconds > 0:
             self._deadline = time.monotonic() + float(self.timeout_seconds)
@@ -768,21 +764,23 @@ class MeanCurvatureFlowSkeletonization:
         prev_area = self._surface_area()
         last_it = 0
         growth_cap = self.max_vertex_growth
+        reason = "max_iterations"
         self._log.info(
             "contract_until_convergence: start (max_iters=%d, n0=%d)",
             int(self.max_iterations),
             int(self._n0),
         )
         for it in range(1, int(self.max_iterations) + 1):
-            last_it = it
             self._iter = it
             if self._timed_out():
+                reason = "timeout"
                 self._vinfo(
                     "stopping: timeout after %.3gs at iter %d",
                     float(self.timeout_seconds or 0.0),
                     it - 1,
                 )
                 break
+            last_it = it
             self.contract()
             n = int(self.V.shape[0])
             if n > self._n_max:
@@ -793,6 +791,7 @@ class MeanCurvatureFlowSkeletonization:
                 and n > float(growth_cap) * float(self._n0)
             ):
                 self.aborted_remesh_growth = True
+                reason = "remesh_growth"
                 self._log.warning(
                     "stopping: remesh growth n=%d > %.3g * n0=%d at iter %d",
                     n,
@@ -802,6 +801,7 @@ class MeanCurvatureFlowSkeletonization:
                 )
                 break
             if self._timed_out():
+                reason = "timeout"
                 self._vinfo(
                     "stopping: timeout after %.3gs during iter %d",
                     float(self.timeout_seconds or 0.0),
@@ -820,10 +820,13 @@ class MeanCurvatureFlowSkeletonization:
                 self._area0, 1e-30
             ):
                 self._vinfo("converged at iter %d area=%.4g", it, area)
+                reason = "converged"
                 break
             prev_area = area
             if self.F.shape[0] == 0:
+                reason = "empty"
                 break
+        self.stop_reason = reason
         self._sanity_check_state(stage="final", prev_area=prev_area)
         self._log.info(
             "contract_until_convergence: done (iters=%d, n=%d, f=%d)",
@@ -831,7 +834,30 @@ class MeanCurvatureFlowSkeletonization:
             int(self.V.shape[0]),
             int(self.F.shape[0]),
         )
+        if warn and not self.converged:
+            self._warn_incomplete(last_it)
         return last_it
+
+    def _warn_incomplete(self, iterations: int) -> None:
+        area_pct = 100.0 * self._surface_area() / max(self._area0, 1e-30)
+        if self.stop_reason == "timeout":
+            limit = f"the {float(self.timeout_seconds):g} s time limit (timeout_seconds)"
+            advice = "Raise timeout_seconds, or pass None for no time limit."
+        elif self.stop_reason == "remesh_growth":
+            limit = (
+                f"the remesh growth limit (max_vertex_growth={self.max_vertex_growth:g})"
+            )
+            advice = "Try a smaller medial_weight, or raise max_vertex_growth."
+        else:
+            limit = f"the iteration limit (max_iterations={int(self.max_iterations)})"
+            advice = "Raise max_iterations."
+        msg = (
+            f"MCFS contraction stopped at {limit} after {iterations} iterations, "
+            f"before converging; surface area is still {area_pct:.1f}% of the "
+            f"original, so the skeleton may be incomplete. {advice}"
+        )
+        self._log.warning(msg)
+        warnings.warn(msg, RuntimeWarning, stacklevel=3)
 
     def meso_skeleton_mesh(self) -> tm.Trimesh:
         """Return the current contracted meso-skeleton as a ``Trimesh``."""
@@ -1002,6 +1028,8 @@ class MeanCurvatureFlowSkeletonization:
             )
 
         skel = Skeleton.from_graph(G)
+        skel.stop_reason = self.stop_reason
+        skel.converged = self.converged if self.stop_reason is not None else None
         if skel.nodes.shape[0] > 0 and skel.edges.shape[0] > 0:
             total_len = float(
                 sum(

@@ -17,15 +17,18 @@ TS1 = ROOT / "toric_spines" / "data" / "mesh" / "TS1.obj"
 
 
 def test_resolve_mcfs_profile_defaults():
-    wh, wm, gate = resolve_mcfs_profile(
-        None, attraction_weight=0.5, medial_weight=5.0, gate_exterior_poles=None
-    )
-    assert (wh, wm, gate) == (0.5, 5.0, True)
+    assert resolve_mcfs_profile(None) == (0.5, 5.0, True)
+    assert resolve_mcfs_profile("robust") == (0.5, 5.0, True)
+    assert resolve_mcfs_profile("starlab") == (0.1, 0.2, False)
 
+    # Explicit values are kept even when they equal another profile's defaults.
     wh, wm, gate = resolve_mcfs_profile(
         "starlab", attraction_weight=0.5, medial_weight=5.0, gate_exterior_poles=None
     )
-    assert (wh, wm, gate) == (0.1, 0.2, False)
+    assert (wh, wm, gate) == (0.5, 5.0, False)
+
+    # Overriding one value leaves the others at the profile's defaults.
+    assert resolve_mcfs_profile("starlab", medial_weight=0.0) == (0.1, 0.0, False)
 
     wh, wm, gate = resolve_mcfs_profile(
         "starlab", attraction_weight=0.3, medial_weight=1.0, gate_exterior_poles=True
