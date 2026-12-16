@@ -12,6 +12,12 @@ skel.write_polylines("skeleton.polylines.txt")
 skel.write_cg("skeleton.cg")
 ```
 
+!!! note "The first run is slower"
+    The first `skeletonize` call after installing pymcfs takes several seconds
+    longer (about 7 s on a small mesh) while Numba compiles pymcfs's mesh
+    routines to machine code. The compiled code is cached on disk, so later
+    runs, including in new Python sessions, skip this step.
+
 If the mesh is already closed and watertight, you can skip repair:
 
 ```python
@@ -21,6 +27,10 @@ from pymcfs import skeletonize
 mesh = tm.load("mesh.obj", force="mesh", process=False)
 skel = skeletonize(mesh)
 ```
+
+For STL files, load with `load_and_repair` or `MeshManager().load_mesh` rather
+than `trimesh.load`: they rejoin the triangles' shared corners, which STL does
+not store (see [Meshes and validation](../guide/meshes.md#stl-and-other-triangle-soups)).
 
 ## Common variants
 
@@ -49,7 +59,11 @@ skel = driver.convert_to_skeleton(resample=False)
 
 - Closed, manifold triangle mesh (watertight preferred)
 - Exactly one connected component
-- Coordinates stay in the **input frame** (no built-in normalize/rescale)
+- Coordinates stay in the **input frame** (no built-in normalize/rescale);
+  meshes far from the origin are handled (see
+  [Meshes and validation](../guide/meshes.md#coordinate-frame))
+- Faces should point outward; an inside-out mesh is flipped on a copy, with a
+  warning
 - Default remesh length is `0.002 × bbox_diagonal`
 
 See [Meshes and validation](../guide/meshes.md).

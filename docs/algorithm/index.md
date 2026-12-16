@@ -55,9 +55,15 @@ contract_geometry → collapse_edges → split_faces → detect_degeneracies
 or `max_iterations` (default 500) / `timeout_seconds` (default: no limit) /
 remesh-growth abort.
 
-The driver records why it stopped in `stop_reason` (`"converged"`, `"empty"`,
-`"timeout"`, `"max_iterations"` or `"remesh_growth"`), and the returned
-`Skeleton` carries `converged` and `stop_reason`. Stopping on a limit before
+The driver records why it stopped in `stop_reason` (`"converged"`,
+`"converged_with_fallback"`, `"empty"`, `"timeout"`, `"max_iterations"` or
+`"remesh_growth"`), and the returned `Skeleton` carries `converged` and
+`stop_reason`. `"converged_with_fallback"` means the run converged, but the
+medial-target computation or the inside test failed and a fallback was used
+(see [Warnings and `Skeleton.notes`](../guide/meshes.md#warnings-and-skeletonnotes)).
+`converged` is True for `"converged"`, `"converged_with_fallback"` and
+`"empty"`; code that checks for exactly `"converged"` should accept
+`"converged_with_fallback"` too. Stopping on a limit before
 convergence leaves the surface only partly contracted, so it emits a
 `RuntimeWarning`; parameter search silences this for the candidates it scores.
 
