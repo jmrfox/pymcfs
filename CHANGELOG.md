@@ -37,6 +37,12 @@ change the public API.
   run (flipped input, almost all medial targets outside, a failed
   medial-target computation or inside test). Each is also raised as a warning;
   these used to be log messages only.
+- `Skeleton.stop_reason` (and the driver's) has a new value,
+  `"converged_with_fallback"`: the run converged, but the medial-target
+  computation or the inside test failed and a fallback was used.
+  `Skeleton.converged` is True for it. Code that checks for exactly
+  `"converged"` should also accept `"converged_with_fallback"`, or use
+  `converged`.
 
 ### Docs
 

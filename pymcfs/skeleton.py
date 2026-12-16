@@ -255,8 +255,13 @@ class Skeleton:
         skeleton may be incomplete. ``None`` when not produced by a contraction
         run (e.g. :func:`curve_skeleton_from_mesh`).
     stop_reason : str or None
-        ``"converged"``, ``"empty"``, ``"timeout"``, ``"max_iterations"`` or
-        ``"remesh_growth"``; see
+        ``"converged"``, ``"converged_with_fallback"``, ``"empty"``,
+        ``"timeout"``, ``"max_iterations"`` or ``"remesh_growth"``.
+        ``"converged_with_fallback"`` means the contraction converged but the
+        medial-target computation or the inside test failed and a fallback was
+        used, so the skeleton may be off-centre (``notes`` says which). Code
+        that checks for exactly ``"converged"`` should accept it too, or use
+        ``converged``, which is True for both. See
         :attr:`~pymcfs.mcfs.MeanCurvatureFlowSkeletonization.stop_reason`.
     notes : list of str
         Plain-language notes on anything that went wrong or was changed along

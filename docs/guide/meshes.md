@@ -107,5 +107,11 @@ empty for a clean run:
   pull at all;
 - the inside test failed, so the targets it could not check got no pull.
 
-`Skeleton.stop_reason` still only says how the contraction stopped
-(`"converged"` and so on). Check `notes` as well before trusting a result.
+When one of the last two (a fallback) happens in a run that otherwise
+converges, `Skeleton.stop_reason` is `"converged_with_fallback"` instead of
+`"converged"`, and the `pymcfs` command prints "converged with a fallback".
+`Skeleton.converged` is still True, because the contraction finished. Code
+that checks `stop_reason == "converged"` should accept
+`"converged_with_fallback"` too, or check `skel.converged`. For the first two
+notes `stop_reason` stays `"converged"`, so check `notes` as well before
+trusting a result.

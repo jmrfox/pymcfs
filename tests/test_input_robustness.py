@@ -89,7 +89,9 @@ def test_warns_when_almost_all_medial_targets_are_outside(monkeypatch):
 
 
 def test_a_normal_run_has_no_notes():
-    assert _skeletonize_quietly(_jittered_cylinder()).notes == []
+    skel = _skeletonize_quietly(_jittered_cylinder())
+    assert skel.notes == []
+    assert skel.stop_reason == "converged"
 
 
 def _load(path):
@@ -165,6 +167,8 @@ def test_failed_medial_targets_warn_and_are_noted_without_changing_settings(monk
     driver.contract_until_convergence()
     skel = driver.convert_to_skeleton()
     assert any("medial targets could not be computed" in n for n in skel.notes)
+    assert skel.stop_reason == "converged_with_fallback"
+    assert skel.converged is True
 
 
 def test_failed_inside_test_warns_and_drops_the_pull(monkeypatch):
@@ -179,3 +183,5 @@ def test_failed_inside_test_warns_and_drops_the_pull(monkeypatch):
     skel = driver.convert_to_skeleton(prune_exterior=False, extend_tips=False)
     notes = [n for n in skel.notes if "inside test failed" in n]
     assert len(notes) == 1  # recorded once, however often it failed
+    assert skel.stop_reason == "converged_with_fallback"
+    assert skel.converged is True

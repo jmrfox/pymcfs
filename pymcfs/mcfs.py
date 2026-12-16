@@ -26,6 +26,11 @@ from .remesh import (
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
+#: Stop reasons meaning the contraction finished normally (see
+#: :attr:`MeanCurvatureFlowSkeletonization.stop_reason`). Check membership in
+#: this rather than comparing with ``"converged"``.
+FINISHED_STOP_REASONS = ("converged", "converged_with_fallback", "empty")
+
 #: Below this share of medial targets inside the mesh, the run warns: the
 #: surface gets almost no pull toward its centre line.
 MIN_INSIDE_FRACTION = 0.1
@@ -300,7 +305,7 @@ class MeanCurvatureFlowSkeletonization:
     @property
     def converged(self) -> bool:
         """True if the last contraction run converged (see :attr:`stop_reason`)."""
-        return self.stop_reason in ("converged", "empty")
+        return self.stop_reason in FINISHED_STOP_REASONS
     area_overshoot_seen: bool = field(init=False, default=False, repr=False)
 
     @property
@@ -814,9 +819,12 @@ class MeanCurvatureFlowSkeletonization:
         Also aborts when vertex count exceeds ``max_vertex_growth * n0`` (remesh
         blow-up from aggressive medial pull / obtuse splits).
 
-        Sets :attr:`stop_reason` to ``"converged"``, ``"empty"`` (no faces
-        left), ``"timeout"``, ``"max_iterations"`` or ``"remesh_growth"``. For
-        the last three the meso-skeleton is only partly contracted, so a curve
+        Sets :attr:`stop_reason` to ``"converged"``, ``"converged_with_fallback"``
+        (converged, but the medial targets or the inside test failed and a
+        fallback was used; see ``Skeleton.notes``), ``"empty"``
+        (no faces left), ``"timeout"``, ``"max_iterations"`` or
+        ``"remesh_growth"``. The first three count as finished
+        (:attr:`converged` is True). For the last three the meso-skeleton is only partly contracted, so a curve
         skeleton built from it may be incomplete; with ``warn=True`` (default)
         a ``RuntimeWarning`` says so. Parameter search passes ``warn=False``
         for candidates it scores itself.
@@ -895,6 +903,8 @@ class MeanCurvatureFlowSkeletonization:
             if self.F.shape[0] == 0:
                 reason = "empty"
                 break
+        if reason == "converged" and (self._medial_failed or self._inside_test_failures):
+            reason = "converged_with_fallback"
         self.stop_reason = reason
         self._sanity_check_state(stage="final", prev_area=prev_area)
         self._log.info(

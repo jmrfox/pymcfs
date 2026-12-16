@@ -146,7 +146,12 @@ def _cmd_skeletonize(args: argparse.Namespace) -> int:
             print(f"{src}: failed: cannot write {out}: {exc}", file=sys.stderr)
             continue
         if not args.quiet:
-            status = "converged" if skel.converged else f"stopped early ({skel.stop_reason})"
+            if skel.stop_reason == "converged_with_fallback":
+                status = "converged with a fallback (see warnings above)"
+            elif skel.converged:
+                status = "converged"
+            else:
+                status = f"stopped early ({skel.stop_reason})"
             if skel.notes:
                 status += f", with {len(skel.notes)} problem(s) noted above"
             print(

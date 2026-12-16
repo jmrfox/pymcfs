@@ -154,3 +154,15 @@ def test_rejects_non_positive_max_iterations(mesh_files, capsys, value):
     assert info.value.code == 2
     assert "--max-iterations" in capsys.readouterr().err
     assert not good.with_name("cyl_skeleton.cg").exists()
+
+
+def test_status_line_says_when_a_fallback_was_used(mesh_files, capsys, monkeypatch):
+    import pymcfs.mcfs as mcfs
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(mcfs, "compute_voronoi_poles", boom)
+    good, _, _ = mesh_files
+    assert main(["skeletonize", str(good)]) == 0
+    assert "converged with a fallback" in capsys.readouterr().out
