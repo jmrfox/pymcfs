@@ -7,7 +7,7 @@ Text export writes polylines (``.polylines.txt``) only.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Union
 
 import logging
@@ -23,6 +23,7 @@ from .config import (
     SkeletonizeSettings,
 )
 from .params import BranchingPreference, McfsParams
+from .validate import FLIPPED_NOTE
 from .refine import (
     _iter_skeleton_chains,
     resample_skeleton,
@@ -254,9 +255,20 @@ class Skeleton:
         skeleton may be incomplete. ``None`` when not produced by a contraction
         run (e.g. :func:`curve_skeleton_from_mesh`).
     stop_reason : str or None
-        ``"converged"``, ``"empty"``, ``"timeout"``, ``"max_iterations"`` or
-        ``"remesh_growth"``; see
+        ``"converged"``, ``"converged_with_fallback"``, ``"empty"``,
+        ``"timeout"``, ``"max_iterations"`` or ``"remesh_growth"``.
+        ``"converged_with_fallback"`` means the contraction converged but the
+        medial-target computation or the inside test failed and a fallback was
+        used, so the skeleton may be off-centre (``notes`` says which). Code
+        that checks for exactly ``"converged"`` should accept it too, or use
+        ``converged``, which is True for both. See
         :attr:`~pymcfs.mcfs.MeanCurvatureFlowSkeletonization.stop_reason`.
+    notes : list of str
+        Plain-language notes on anything that went wrong or was changed along
+        the way, even when the run converged: the input mesh was flipped
+        because its faces pointed inward, almost all medial targets were
+        outside the mesh, or a step failed and a fallback was used. Each note
+        was also raised as a warning. Empty for a clean run.
     """
 
     nodes: np.ndarray
@@ -264,6 +276,7 @@ class Skeleton:
     graph: nx.Graph
     converged: bool | None = None
     stop_reason: str | None = None
+    notes: list[str] = field(default_factory=list)
 
     @classmethod
     def from_graph(cls, G: nx.Graph) -> "Skeleton":
@@ -504,6 +517,20 @@ class Skeleton:
         )
 
 
+def _validated(mesh: tm.Trimesh, do_validate: bool) -> tuple[tm.Trimesh, bool]:
+    """Validate ``mesh`` when asked; return the mesh to use and whether it was flipped.
+
+    Runs before the weight profile is resolved, so ``profile="auto"`` sees the
+    outward-facing copy of an inside-out mesh too.
+    """
+    if not do_validate:
+        return mesh, False
+    from .validate import validate_mcfs_mesh
+
+    checked = validate_mcfs_mesh(mesh)
+    return checked, checked is not mesh
+
+
 def _coerce_mesh(mesh: Union[tm.Trimesh, object]) -> tm.Trimesh:
     """Accept ``trimesh.Trimesh`` or ``MeshManager``; raise ``TypeError`` otherwise."""
     if isinstance(mesh, tm.Trimesh):
@@ -637,7 +664,10 @@ def skeletonize(
     tip_clearance_frac, tip_cone_deg :
         Tip-extension clearance and cone half-angle.
     validate :
-        Run mesh validation before contraction.
+        Run mesh validation before contraction (see
+        :func:`pymcfs.validate.validate_mcfs_mesh`). With ``False`` no input
+        checks run at all, so an inside-out mesh is not flipped and gives a
+        wrong skeleton.
     parameter_search :
         If True, try a small set of nearby weights and refine-phase settings
         via :func:`pymcfs.search.search_mcfs_params` and return the best
@@ -705,15 +735,17 @@ def skeletonize(
         )
     )
 
+    m, flipped = _validated(m, do_validate)
+
     if do_search:
         from .search import search_mcfs_params
 
-        return search_mcfs_params(
+        skel = search_mcfs_params(
             m,
             settings=SkeletonizeSettings(
                 contraction=contraction,
                 refine=refine,
-                validate=do_validate,
+                validate=False,  # done above
                 parameter_search=False,
                 max_search_contracts=max_contracts,
             ),
@@ -721,6 +753,9 @@ def skeletonize(
             verbose=verbose,
             log=_log,
         ).skeleton
+        if flipped:
+            skel.notes.insert(0, FLIPPED_NOTE)
+        return skel
 
     wh, wm, gate = resolve_mcfs_profile(
         contraction.profile,
@@ -756,10 +791,12 @@ def skeletonize(
         timeout_seconds=contraction.timeout_seconds,
         max_vertex_growth=contraction.max_vertex_growth,
         pinned_attraction_floor=float(contraction.pinned_attraction_floor),
-        validate=bool(do_validate),
+        validate=False,  # done above
         verbose=verbose,
         log=_log,
     )
+    if flipped:
+        driver._notes.insert(0, FLIPPED_NOTE)
     driver.contract_until_convergence()
     skel = driver.convert_to_skeleton(
         resample=refine.resample,
@@ -886,6 +923,7 @@ def contract_mesh(
         max_search_contracts=None,
     )
 
+    m, _flipped = _validated(m, do_validate)
     wh, wm, gate = resolve_mcfs_profile(
         contraction.profile,
         attraction_weight=contraction.attraction_weight,
@@ -917,7 +955,7 @@ def contract_mesh(
         timeout_seconds=contraction.timeout_seconds,
         max_vertex_growth=contraction.max_vertex_growth,
         pinned_attraction_floor=float(contraction.pinned_attraction_floor),
-        validate=bool(do_validate),
+        validate=False,  # done above
         verbose=verbose,
         log=_log,
     )

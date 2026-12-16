@@ -20,16 +20,47 @@ from . import __version__
 _FORMATS = {".cg": "cg", ".txt": "polylines", ".polylines": "polylines"}
 
 
+class _ReadError(Exception):
+    """The file could not be read as a mesh at all (missing, empty, unparsable)."""
+
+
+def _read_mesh(path: Path) -> tm.Trimesh:
+    """Read ``path`` as one triangle mesh, or raise :class:`_ReadError`."""
+    from .mesh import MeshManager
+
+    if not path.is_file():
+        raise _ReadError("file not found")
+    try:
+        # process=False keeps the on-disk connectivity (see MeshManager.load_mesh).
+        return MeshManager().load_mesh(str(path), validate_mcfs=False)
+    except (OSError, ValueError) as exc:
+        msg = str(exc)
+        prefix = f"Failed to load mesh from {path}: "
+        raise _ReadError(msg[len(prefix):] if msg.startswith(prefix) else msg) from exc
+
+
 def _load_mesh(path: Path, *, repair: bool) -> tm.Trimesh:
-    """Load ``path`` as one triangle mesh (all parts merged), optionally repaired."""
+    """Read ``path``, then optionally repair it."""
+    mesh = _read_mesh(path)
     if repair:
         from .validate import load_and_repair
 
-        return load_and_repair(str(path))
-    from .mesh import MeshManager
+        return load_and_repair(mesh)
+    return mesh
 
-    # process=False keeps the on-disk connectivity (see MeshManager.load_mesh).
-    return MeshManager().load_mesh(str(path), validate_mcfs=False)
+
+def _describe(exc: BaseException) -> str:
+    """One-line description of a per-file failure."""
+    if isinstance(exc, (OSError, ValueError, TypeError)):
+        return str(exc)
+    return f"{type(exc).__name__}: {exc}"
+
+
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
 
 
 def _output_path(src: Path, args: argparse.Namespace) -> Path:
@@ -55,14 +86,17 @@ def _resolve_format(args: argparse.Namespace) -> str:
 
 
 def _cmd_skeletonize(args: argparse.Namespace) -> int:
-    from .skeleton import skeletonize
+    from . import skeleton
 
     inputs = [Path(p) for p in args.inputs]
     if args.output is not None and len(inputs) > 1:
         raise SystemExit("pymcfs: -o/--output takes one input file; use --output-dir for several")
     args.format = _resolve_format(args)
     if args.output_dir:
-        Path(args.output_dir).mkdir(parents=True, exist_ok=True)
+        try:
+            Path(args.output_dir).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise SystemExit(f"pymcfs: cannot create output directory {args.output_dir}: {exc}")
 
     timeout = args.timeout if args.timeout and args.timeout > 0 else None
     failures = 0
@@ -71,9 +105,18 @@ def _cmd_skeletonize(args: argparse.Namespace) -> int:
         t0 = time.monotonic()
         try:
             mesh = _load_mesh(src, repair=args.repair)
+        except _ReadError as exc:
+            failures += 1
+            print(f"{src}: cannot read: {exc}", file=sys.stderr)
+            continue
+        except Exception as exc:  # noqa: BLE001 - report it and go on to the next file
+            failures += 1
+            print(f"{src}: failed: {_describe(exc)}", file=sys.stderr)
+            continue
+        try:
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                skel = skeletonize(
+                skel = skeleton.skeletonize(
                     mesh,
                     profile=args.profile,
                     branching=args.branching,
@@ -83,26 +126,40 @@ def _cmd_skeletonize(args: argparse.Namespace) -> int:
                     keep_largest_component=args.largest_only or None,
                     verbose=args.verbose,
                 )
-        except (OSError, ValueError, TypeError) as exc:
+        except Exception as exc:  # noqa: BLE001 - report it and go on to the next file
             failures += 1
-            print(f"{src}: failed: {exc}", file=sys.stderr)
+            print(f"{src}: failed: {_describe(exc)}", file=sys.stderr)
             continue
 
         for w in caught:
             if issubclass(w.category, (RuntimeWarning, UserWarning)):
                 print(f"{src}: warning: {w.message}", file=sys.stderr)
 
-        out.parent.mkdir(parents=True, exist_ok=True)
-        if args.format == "cg":
-            skel.write_cg(str(out))
-        else:
-            skel.write_polylines(str(out))
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if args.format == "cg":
+                skel.write_cg(str(out))
+            else:
+                skel.write_polylines(str(out))
+        except OSError as exc:
+            failures += 1
+            print(f"{src}: failed: cannot write {out}: {exc}", file=sys.stderr)
+            continue
         if not args.quiet:
-            status = "converged" if skel.converged else f"stopped early ({skel.stop_reason})"
+            if skel.stop_reason == "converged_with_fallback":
+                status = "converged with a fallback (see warnings above)"
+            elif skel.converged:
+                status = "converged"
+            else:
+                status = f"stopped early ({skel.stop_reason})"
+            if skel.notes:
+                status += f", with {len(skel.notes)} problem(s) noted above"
             print(
                 f"{src} -> {out}: {len(skel.nodes)} nodes, {len(skel.edges)} edges, "
                 f"{status}, {time.monotonic() - t0:.1f} s"
             )
+    if failures and len(inputs) > 1:
+        print(f"{failures} of {len(inputs)} files failed", file=sys.stderr)
     return 1 if failures else 0
 
 
@@ -110,29 +167,41 @@ def _cmd_check(args: argparse.Namespace) -> int:
     from .validate import validate_mcfs_mesh
 
     bad = 0
+    shape_problems = 0
     for p in args.inputs:
         src = Path(p)
         try:
-            mesh = _load_mesh(src, repair=False)
+            mesh = _read_mesh(src)
+        except _ReadError as exc:
+            bad += 1
+            print(f"{src}: cannot read: {exc}", file=sys.stderr)
+            continue
+        try:
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 validate_mcfs_mesh(mesh)
-        except (OSError, ValueError, TypeError) as exc:
+        except ValueError as exc:
             bad += 1
-            print(f"{src}: not usable: {exc}")
+            shape_problems += 1
+            print(f"{src}: not usable: {exc}", file=sys.stderr)
+            continue
+        except Exception as exc:  # noqa: BLE001 - report it and go on to the next file
+            bad += 1
+            print(f"{src}: failed: {_describe(exc)}", file=sys.stderr)
             continue
         notes = [str(w.message) for w in caught if issubclass(w.category, UserWarning)]
         summary = f"{len(mesh.vertices)} vertices, {len(mesh.faces)} faces"
         if notes:
             print(f"{src}: usable with warnings ({summary})")
             for n in notes:
-                print(f"  warning: {n}")
+                print(f"{src}: warning: {n}", file=sys.stderr)
         else:
             print(f"{src}: OK ({summary})")
-    if bad:
+    if shape_problems:
         print(
             "Meshes must be closed (watertight) and in one piece. "
-            "`pymcfs skeletonize --repair` tries common fixes first."
+            "`pymcfs skeletonize --repair` tries common fixes first.",
+            file=sys.stderr,
         )
     return 1 if bad else 0
 
@@ -181,7 +250,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="uniform: evenly spaced nodes; compress: keep only junctions and ends",
     )
     sk.add_argument("--largest-only", action="store_true", help="keep only the largest piece")
-    sk.add_argument("--max-iterations", type=int, help="contraction rounds (default 500)")
+    sk.add_argument(
+        "--max-iterations",
+        type=_positive_int,
+        help="contraction rounds, at least 1 (default 500)",
+    )
     sk.add_argument(
         "--timeout", type=float, help="seconds per mesh before stopping (default: no limit)"
     )

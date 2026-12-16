@@ -13,7 +13,10 @@ pymcfs skeletonize cell.obj --profile auto --resample compress
 ```
 
 Any format trimesh reads works as input (`.obj`, `.off`, `.ply`, `.stl`, `.glb`,
-...). A file with several parts is merged into one mesh.
+...). A file with several parts is merged into one mesh. STL files, which don't
+store shared corners, are reconnected on loading (see
+[STL and other triangle soups](meshes.md#stl-and-other-triangle-soups)).
+An inside-out mesh is flipped, with a warning.
 
 | Option | Meaning |
 |--------|---------|
@@ -24,15 +27,21 @@ Any format trimesh reads works as input (`.obj`, `.off`, `.ply`, `.stl`, `.glb`,
 | `--branching {sparse,balanced,dense}` | With `--profile auto`: how much branching to aim for. |
 | `--resample {uniform,compress}` | Evenly spaced nodes, or only junctions and ends. |
 | `--largest-only` | Keep only the largest piece of the skeleton. |
-| `--max-iterations N` | Contraction rounds before stopping. |
+| `--max-iterations N` | Contraction rounds before stopping (at least 1). |
 | `--timeout SECONDS` | Time limit per mesh (default: none). |
 | `--repair` | Try to fix holes and other defects first ([`load_and_repair`](meshes.md)). |
 | `-v` / `-q` | Show progress / only print problems. |
 
 For each mesh it prints the output path, node and edge counts, whether the run
 converged, and the time taken. Warnings (for example a run that stopped on its
-time limit, or a very coarse mesh) are printed too. A mesh that fails is
-reported and the rest are still processed; the command then exits with code 1.
+time limit, or a very coarse mesh) are printed too. A mesh that fails, for
+whatever reason (a file that is missing, empty or not a mesh, a mesh that is
+not closed, an error during the run, or an output file that cannot be
+written), is reported and the rest are still processed; the command then exits
+with code 1.
+
+Results go to standard output; warnings and failures go to standard error, in
+both `skeletonize` and `check`.
 
 The command covers the common options only. Everything else (refine settings,
 parameter search, `McfsParams`) is available from Python through
@@ -44,6 +53,6 @@ parameter search, `McfsParams`) is available from Python through
 pymcfs check meshes/*.obj
 ```
 
-Reports, for each file, whether it is usable as input: closed (watertight), in
-one piece, and finely enough sampled. Exits with code 1 if any mesh is not
-usable.
+Reports, for each file, whether it is usable as input: readable, closed
+(watertight), in one piece, facing outward and finely enough sampled. Exits
+with code 1 if any mesh is not usable.

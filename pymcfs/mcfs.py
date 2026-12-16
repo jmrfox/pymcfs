@@ -14,6 +14,7 @@ import trimesh as tm
 
 from .laplacian import mcfs_cotangent_laplacian
 from .medial import compute_voronoi_poles, points_inside_mesh
+from .validate import FLIPPED_NOTE
 from .remesh import (
     collapse_ok_for_edge,
     collapse_short_edges,
@@ -24,6 +25,15 @@ from .remesh import (
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
+
+#: Stop reasons meaning the contraction finished normally (see
+#: :attr:`MeanCurvatureFlowSkeletonization.stop_reason`). Check membership in
+#: this rather than comparing with ``"converged"``.
+FINISHED_STOP_REASONS = ("converged", "converged_with_fallback", "empty")
+
+#: Below this share of medial targets inside the mesh, the run warns: the
+#: surface gets almost no pull toward its centre line.
+MIN_INSIDE_FRACTION = 0.1
 
 
 def _edge_key(u: int, v: int) -> tuple[int, int]:
@@ -288,12 +298,20 @@ class MeanCurvatureFlowSkeletonization:
     _bbox0: np.ndarray = field(init=False, repr=False)
     aborted_remesh_growth: bool = field(init=False, default=False, repr=False)
     stop_reason: str | None = field(init=False, default=None)
+    _notes: list = field(init=False, default_factory=list, repr=False)
+    _medial_failed: bool = field(init=False, default=False, repr=False)
+    _inside_test_failures: int = field(init=False, default=0, repr=False)
 
     @property
     def converged(self) -> bool:
         """True if the last contraction run converged (see :attr:`stop_reason`)."""
-        return self.stop_reason in ("converged", "empty")
+        return self.stop_reason in FINISHED_STOP_REASONS
     area_overshoot_seen: bool = field(init=False, default=False, repr=False)
+
+    @property
+    def _w_M(self) -> float:
+        """Medial weight in effect: ``medial_weight``, or 0 if the targets failed."""
+        return 0.0 if self._medial_failed else float(self.medial_weight)
 
     def __post_init__(self) -> None:
         if not isinstance(self.mesh, tm.Trimesh):
@@ -302,10 +320,24 @@ class MeanCurvatureFlowSkeletonization:
         if self.validate:
             from .validate import validate_mcfs_mesh
 
-            validate_mcfs_mesh(self.mesh)
+            checked = validate_mcfs_mesh(self.mesh)
+            if checked is not self.mesh:
+                self._notes.append(FLIPPED_NOTE)
+                self.mesh = checked
         self.V = np.asarray(self.mesh.vertices, dtype=float).copy()
         self.F = np.asarray(self.mesh.faces, dtype=int).copy()
         n = self.V.shape[0]
+        # Numerical work (medial targets, inside tests, the linear solve and
+        # the refine phase) runs on a copy moved so its bounding-box centre is
+        # at the origin. Far from the origin most of a float64's digits go to
+        # the offset, and the small per-step moves get rounded away. V, poles
+        # and every output stay in the caller's coordinates.
+        self._origin = (
+            0.5 * (self.V.max(axis=0) + self.V.min(axis=0)) if n else np.zeros(3)
+        )
+        self._mesh_c = tm.Trimesh(
+            vertices=self.V - self._origin, faces=self.F.copy(), process=False
+        )
         self.fixed = np.zeros(n, dtype=bool)
         self.is_split = np.zeros(n, dtype=bool)
         self._constraint_fixed = np.zeros(n, dtype=bool)
@@ -331,11 +363,23 @@ class MeanCurvatureFlowSkeletonization:
         self.pole_valid = np.zeros(n, dtype=bool)
         if float(self.medial_weight) > 0.0:
             try:
-                targets, _w = compute_voronoi_poles(self.mesh)
-                self.poles = np.asarray(targets, dtype=float)
+                targets, _w = compute_voronoi_poles(self._mesh_c)
+                self.poles = np.asarray(targets, dtype=float) + self._origin
                 self.pole_valid = self._compute_pole_valid(self.poles)
                 self._pole_valid_dirty = False
                 n_valid = int(self.pole_valid.sum())
+                if (
+                    self.gate_exterior_poles
+                    and n > 0
+                    and n_valid < MIN_INSIDE_FRACTION * n
+                    and not self._inside_test_failures  # already reported
+                ):
+                    self._note(
+                        f"only {n_valid} of {n} medial targets lie inside the mesh, so "
+                        "the surface gets almost no pull toward its centre line and the "
+                        "skeleton may be wrong. Check that the mesh is closed and that "
+                        "its faces point outward."
+                    )
                 if self.gate_exterior_poles:
                     self._vinfo(
                         "Voronoi poles: %d/%d inside mesh (gated; exterior medial=0)",
@@ -349,9 +393,16 @@ class MeanCurvatureFlowSkeletonization:
                         n,
                     )
             except Exception as e:
-                self._log.warning("Voronoi poles failed (%s); setting medial_weight effective 0", e)
+                # medial_weight is the caller's setting: leave it, and switch
+                # the pull off through _medial_failed instead.
+                self._medial_failed = True
+                self._note(
+                    f"medial targets could not be computed ({type(e).__name__}: {e}); "
+                    "contracted without any pull toward the centre line, so the "
+                    "skeleton may be off-centre"
+                )
                 self.poles = self.V.copy()
-                self.medial_weight = 0.0
+                self.pole_valid = np.zeros(n, dtype=bool)
                 self._pole_valid_dirty = False
         else:
             self.poles = self.V.copy()
@@ -369,7 +420,7 @@ class MeanCurvatureFlowSkeletonization:
             self._area0,
             np.array2string(self._bbox0, precision=4),
             self.attraction_weight,
-            self.medial_weight,
+            self._w_M,
             bool(self.gate_exterior_poles),
             "cholmod" if self._use_cholmod else "superlu",
         )
@@ -378,6 +429,12 @@ class MeanCurvatureFlowSkeletonization:
                 "SPD solver: superlu (install pymcfs[cholmod] / scikit-sparse for CHOLMOD)"
             )
         self._sanity_check_state(stage="init")
+
+    def _note(self, msg: str) -> None:
+        """Record a problem on the result and raise a ``RuntimeWarning`` for it."""
+        self._notes.append(msg)
+        self._log.warning(msg)
+        warnings.warn(msg, RuntimeWarning, stacklevel=4)
 
     def _vinfo(self, msg: str, *args) -> None:
         """Progress / diagnostic line: info when verbose, else debug."""
@@ -407,13 +464,26 @@ class MeanCurvatureFlowSkeletonization:
             return np.zeros(0, dtype=bool)
         try:
             self._n_contains += 1
-            inside = points_inside_mesh(self.mesh, poles, fast=self.fast_gating)
+            inside = points_inside_mesh(
+                self._mesh_c, poles - self._origin, fast=self.fast_gating
+            )
             if inside.shape[0] != n:
                 return np.zeros(n, dtype=bool)
             return inside
         except Exception as e:
-            self._log.warning("pole inside-test failed (%s); treating all poles as valid", e)
-            return np.ones(n, dtype=bool)
+            # Unknown means "may be outside": give those targets no pull, the
+            # same as a target the test rejected. Treating them as inside would
+            # switch gating off exactly when it cannot be checked.
+            self._inside_test_failures += 1
+            if self._inside_test_failures == 1:
+                self._note(
+                    f"the inside test failed ({type(e).__name__}: {e}); medial "
+                    "targets it could not check were given no pull, so the "
+                    "skeleton may be off-centre"
+                )
+            else:
+                self._log.warning("pole inside-test failed again (%s)", e)
+            return np.zeros(n, dtype=bool)
 
     def _compute_pole_valid(self, poles: np.ndarray) -> np.ndarray:
         """Return pole validity mask used for medial-weight gating / diagnostics.
@@ -447,7 +517,7 @@ class MeanCurvatureFlowSkeletonization:
         out of sync or something explicitly marked them dirty.
         """
         n = self.V.shape[0]
-        if float(self.medial_weight) <= 0.0 or self.poles.shape[0] != n:
+        if self._w_M <= 0.0 or self.poles.shape[0] != n:
             self.pole_valid = np.zeros(n, dtype=bool)
             self._pole_valid_dirty = False
             return
@@ -464,7 +534,7 @@ class MeanCurvatureFlowSkeletonization:
         containment is not already known by index. One small batched test here
         replaces a whole-mesh ``contains`` call per remesh.
         """
-        if n_new <= 0 or float(self.medial_weight) <= 0.0:
+        if n_new <= 0 or self._w_M <= 0.0:
             return
         n = self.V.shape[0]
         if self.poles.shape[0] != n or self.pole_valid.shape[0] != n or n_new > n:
@@ -495,7 +565,7 @@ class MeanCurvatureFlowSkeletonization:
                 finite,
             )
         )
-        if float(self.medial_weight) > 0.0 and self.poles.shape[0] == n and n > 0:
+        if self._w_M > 0.0 and self.poles.shape[0] == n and n > 0:
             d = np.linalg.norm(self.V - self.poles, axis=1)
             valid = self.pole_valid if self.pole_valid.shape[0] == n else np.zeros(n, dtype=bool)
             msg += " pole_dist(mean/max)=%.4g/%.4g valid=%d/%d" % (
@@ -529,7 +599,7 @@ class MeanCurvatureFlowSkeletonization:
         n = self.V.shape[0]
         wL = np.full(n, float(self._w_L), dtype=float)
         wH = np.full(n, float(self.attraction_weight), dtype=float)
-        wM = np.full(n, float(self.medial_weight), dtype=float)
+        wM = np.full(n, self._w_M, dtype=float)
         wL[self._constraint_fixed] = 0.0
         wH[self._constraint_fixed] = 1.0 / max(self.pinned_attraction_floor, 1e-16)
         wM[self._constraint_fixed] = 0.0
@@ -565,7 +635,10 @@ class MeanCurvatureFlowSkeletonization:
         # (3n, n) stack, its transpose and the big sparse product. The terms
         # are combined in the same order the stacked product would use, which
         # keeps the result bit-identical.
-        L = mcfs_cotangent_laplacian(self.V, self.F).tocsr()
+        # Solve for positions relative to the mesh centre (see __post_init__).
+        origin = self._origin
+        Vc = self.V - origin
+        L = mcfs_cotangent_laplacian(Vc, self.F).tocsr()
         # Scale off-diagonals by omega_L in the CSR data; leave the diagonal as
         # the unweighted negative edge-weight sum (EigenContractionHelper).
         row_of = np.repeat(np.arange(L.shape[0]), np.diff(L.indptr))
@@ -579,18 +652,19 @@ class MeanCurvatureFlowSkeletonization:
             + sp.diags(wH * wH, format="csr")
             + sp.diags(wM * wM, format="csr")
         ).tocsc()
-        At_rhs = wH[:, None] * (wH[:, None] * self.V) + wM[:, None] * (
-            wM[:, None] * self.poles
+        At_rhs = wH[:, None] * (wH[:, None] * Vc) + wM[:, None] * (
+            wM[:, None] * (self.poles - origin)
         )
         try:
             from .spd_solve import solve_spd_ata
 
             X, _backend = solve_spd_ata(AtA, At_rhs, use_cholmod=self._use_cholmod)
-            self.V = X
         except Exception as e:
             self._log.warning("MCFS contract_geometry factorization failed: %s; using spsolve", e)
+            X = np.empty_like(Vc)
             for c in range(3):
-                self.V[:, c] = spla.spsolve(AtA, np.asarray(At_rhs[:, c]).ravel())
+                X[:, c] = spla.spsolve(AtA, np.asarray(At_rhs[:, c]).ravel())
+        self.V = X + origin
         if not np.isfinite(self.V).all():
             self._log.error("contract_geometry produced non-finite vertices; reverting step")
             self.V = V_before
@@ -745,9 +819,12 @@ class MeanCurvatureFlowSkeletonization:
         Also aborts when vertex count exceeds ``max_vertex_growth * n0`` (remesh
         blow-up from aggressive medial pull / obtuse splits).
 
-        Sets :attr:`stop_reason` to ``"converged"``, ``"empty"`` (no faces
-        left), ``"timeout"``, ``"max_iterations"`` or ``"remesh_growth"``. For
-        the last three the meso-skeleton is only partly contracted, so a curve
+        Sets :attr:`stop_reason` to ``"converged"``, ``"converged_with_fallback"``
+        (converged, but the medial targets or the inside test failed and a
+        fallback was used; see ``Skeleton.notes``), ``"empty"``
+        (no faces left), ``"timeout"``, ``"max_iterations"`` or
+        ``"remesh_growth"``. The first three count as finished
+        (:attr:`converged` is True). For the last three the meso-skeleton is only partly contracted, so a curve
         skeleton built from it may be incomplete; with ``warn=True`` (default)
         a ``RuntimeWarning`` says so. Parameter search passes ``warn=False``
         for candidates it scores itself.
@@ -826,6 +903,8 @@ class MeanCurvatureFlowSkeletonization:
             if self.F.shape[0] == 0:
                 reason = "empty"
                 break
+        if reason == "converged" and (self._medial_failed or self._inside_test_failures):
+            reason = "converged_with_fallback"
         self.stop_reason = reason
         self._sanity_check_state(stage="final", prev_area=prev_area)
         self._log.info(
@@ -931,7 +1010,10 @@ class MeanCurvatureFlowSkeletonization:
         # Starlab's surface-to-skeleton conversion is a separate complete stage;
         # do not inherit an expired contraction deadline and return a partial
         # triangulated graph.
-        G = meso_surface_to_curve_graph(self.V, self.F)
+        # The refine phase works relative to the mesh centre, like the
+        # contraction; node positions are moved back just before returning.
+        origin = self._origin
+        G = meso_surface_to_curve_graph(self.V - origin, self.F)
         self._vinfo(
             "convert_to_skeleton: raw curve nodes=%d edges=%d cc=%d",
             G.number_of_nodes(),
@@ -951,7 +1033,7 @@ class MeanCurvatureFlowSkeletonization:
 
         if prune_exterior and G.number_of_nodes() > 0:
             G, n_pruned = prune_exterior_graph(
-                G, self.mesh, fast=bool(self.fast_gating)
+                G, self._mesh_c, fast=bool(self.fast_gating)
             )
             if n_pruned:
                 self._vinfo(
@@ -963,7 +1045,7 @@ class MeanCurvatureFlowSkeletonization:
             from .refine import prune_short_leaves_graph
 
             G, n_short = prune_short_leaves_graph(
-                G, self.mesh, length_scale=float(short_leaf_scale)
+                G, self._mesh_c, length_scale=float(short_leaf_scale)
             )
             if n_short:
                 self._vinfo(
@@ -978,7 +1060,7 @@ class MeanCurvatureFlowSkeletonization:
 
             G, n_hub = prune_thick_hubs_graph(
                 G,
-                self.mesh,
+                self._mesh_c,
                 keep_hub_branches=int(keep_hub_branches),
                 hub_degree_min=int(hub_degree_min),
                 hub_radius_frac=float(hub_radius_frac),
@@ -997,7 +1079,7 @@ class MeanCurvatureFlowSkeletonization:
 
             G, n_ext = extend_tips_graph(
                 G,
-                self.mesh,
+                self._mesh_c,
                 tip_extend_scale=float(tip_extend_scale),
                 tip_clearance_frac=float(tip_clearance_frac),
                 tip_cone_deg=float(tip_cone_deg),
@@ -1027,8 +1109,11 @@ class MeanCurvatureFlowSkeletonization:
                 G.number_of_nodes(),
             )
 
+        for node in G.nodes:
+            G.nodes[node]["pos"] = np.asarray(G.nodes[node]["pos"], dtype=float) + origin
         skel = Skeleton.from_graph(G)
         skel.stop_reason = self.stop_reason
+        skel.notes = list(self._notes)
         skel.converged = self.converged if self.stop_reason is not None else None
         if skel.nodes.shape[0] > 0 and skel.edges.shape[0] > 0:
             total_len = float(

@@ -12,6 +12,12 @@ import trimesh as tm
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
+#: Note recorded on a skeleton whose input mesh was flipped by validation.
+FLIPPED_NOTE = (
+    "input mesh faces pointed inward (negative volume); its triangles were "
+    "flipped on a copy before skeletonizing"
+)
+
 
 def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> tm.Trimesh:
     """Ensure ``mesh`` meets MCFS input preconditions.
@@ -22,6 +28,10 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
 
     Also warns (``UserWarning``) when the mesh is too coarse for MCFS to work
     well; see :func:`check_mcfs_sampling`.
+
+    A closed mesh whose faces point inward (negative volume, a common export
+    mistake) is not rejected: a flipped copy is returned instead, with a
+    ``UserWarning``. ``mesh`` itself is never changed.
 
     Parameters
     ----------
@@ -34,7 +44,8 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
     Returns
     -------
     trimesh.Trimesh
-        The same ``mesh`` object if validation succeeds.
+        The same ``mesh`` object if validation succeeds, or a flipped copy of
+        it when its faces point inward. Use the returned mesh.
 
     Raises
     ------
@@ -54,11 +65,7 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
         raise ValueError("mesh is empty")
 
     if require_watertight and not bool(mesh.is_watertight):
-        raise ValueError(
-            "mesh must be watertight (closed, no holes). "
-            "Repair it first (e.g. load_and_repair / MeshManager.repair_mesh) "
-            "or fix the source mesh."
-        )
+        raise ValueError(_not_watertight_message(mesh))
 
     # Boundary edges: edges with multiplicity 1
     if require_watertight:
@@ -82,7 +89,64 @@ def validate_mcfs_mesh(mesh: tm.Trimesh, *, require_watertight: bool = True) -> 
         )
 
     check_mcfs_sampling(mesh, warn=True)
+    if require_watertight:
+        mesh = _face_outward(mesh)
     return mesh
+
+
+def _face_outward(mesh: tm.Trimesh) -> tm.Trimesh:
+    """Return ``mesh``, or a flipped copy (with a warning) if its faces point inward.
+
+    A closed surface whose triangles all face inward has negative volume. MCFS
+    looks for medial targets on the side the faces point to, so on such a mesh
+    every target lands outside and the skeleton collapses to a dot.
+    """
+    try:
+        volume = float(mesh.volume)
+    except Exception:
+        return mesh
+    if not (volume < 0.0):
+        return mesh
+    flipped = mesh.copy()
+    flipped.invert()
+    warnings.warn(
+        "mesh faces point inward (its volume is negative), a common export "
+        "mistake; pymcfs flipped the triangles of a copy so they point outward. "
+        "Your mesh object is unchanged; fix the source file to silence this warning.",
+        UserWarning,
+        stacklevel=3,
+    )
+    return flipped
+
+
+_REPAIR_HINT = (
+    "Repair it first (e.g. load_and_repair / MeshManager.repair_mesh, or "
+    "`pymcfs skeletonize --repair`) or fix the source mesh."
+)
+
+
+def _not_watertight_message(mesh: tm.Trimesh) -> str:
+    """Say concretely why ``mesh`` is not watertight."""
+    F = np.asarray(mesh.faces, dtype=np.int64)
+    edges = np.sort(F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    _, counts = np.unique(edges, axis=0, return_counts=True)
+    n_open = int(np.sum(counts == 1))
+    n_crowded = int(np.sum(counts > 2))
+    if n_open:
+        return (
+            f"mesh is not closed: it has {n_open} open edges (edges with a "
+            "triangle on one side only), so it has holes or gaps. " + _REPAIR_HINT
+        )
+    if n_crowded:
+        return (
+            f"mesh is not watertight: {n_crowded} edges are shared by more than "
+            "two triangles (parts glued along an edge, or duplicate faces). "
+            + _REPAIR_HINT
+        )
+    return (
+        "mesh is not watertight: its triangles are not consistently oriented. "
+        + _REPAIR_HINT
+    )
 
 
 #: Longest edge, as a fraction of the bounding-box diagonal, above which a mesh
@@ -182,7 +246,7 @@ def load_and_repair(
 
     validate_mcfs_mesh(tri, require_watertight=False)
     try:
-        validate_mcfs_mesh(tri, require_watertight=True)
+        tri = validate_mcfs_mesh(tri, require_watertight=True)
     except ValueError:
         kwargs = dict(repair_kwargs or {})
         kwargs.setdefault("verbose", False)
@@ -192,7 +256,7 @@ def load_and_repair(
             len(tri.faces),
         )
         tri = mgr.repair_mesh(**kwargs)
-        validate_mcfs_mesh(tri, require_watertight=True)
+        tri = validate_mcfs_mesh(tri, require_watertight=True)
     else:
         logger.info(
             "load_and_repair: already MCFS-ready (n=%d f=%d); skipped repair",

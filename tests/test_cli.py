@@ -55,7 +55,7 @@ def test_skeletonize_reports_failures_and_keeps_going(mesh_files, tmp_path, caps
     code = main(["skeletonize", str(open_mesh), str(good), "--output-dir", str(tmp_path / "o")])
     assert code == 1
     err = capsys.readouterr().err
-    assert "open.obj: failed" in err and "watertight" in err
+    assert "open.obj: failed" in err and "not closed" in err
     assert (tmp_path / "o" / "cyl_skeleton.cg").exists()
 
 
@@ -74,9 +74,95 @@ def test_skeletonize_rejects_unknown_extension(mesh_files):
 def test_check_reports_each_mesh(mesh_files, capsys):
     good, coarse, open_mesh = mesh_files
     assert main(["check", str(good), str(coarse)]) == 0
-    out = capsys.readouterr().out
-    assert "cyl.obj: OK" in out
-    assert "box.obj: usable with warnings" in out and "coarsely sampled" in out
+    captured = capsys.readouterr()
+    assert "cyl.obj: OK" in captured.out
+    assert "box.obj: usable with warnings" in captured.out
+    # Problems go to the error stream, as in ``skeletonize``.
+    assert "box.obj: warning:" in captured.err and "coarsely sampled" in captured.err
 
     assert main(["check", str(open_mesh)]) == 1
-    assert "not usable" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "open.obj: not usable" in captured.err and "not closed" in captured.err
+    assert "--repair" in captured.err
+
+
+def test_check_reports_an_inside_out_mesh(tmp_path, capsys):
+    cyl = example_mesh("cylinder", sections=16)
+    inside_out = tmp_path / "inv.obj"
+    tm.Trimesh(cyl.vertices, cyl.faces[:, ::-1], process=False).export(inside_out)
+    assert main(["check", str(inside_out)]) == 0
+    captured = capsys.readouterr()
+    assert "inv.obj: usable with warnings" in captured.out and "inward" in captured.err
+
+
+@pytest.mark.parametrize("command", ["check", "skeletonize"])
+def test_unreadable_files_get_plain_messages(tmp_path, capsys, command):
+    empty = tmp_path / "empty.obj"
+    empty.write_text("")
+    garbage = tmp_path / "garbage.obj"
+    garbage.write_text("this is not a mesh\n")
+    missing = tmp_path / "missing.obj"
+
+    assert main([command, str(missing), str(empty), str(garbage)]) == 1
+    err = capsys.readouterr().err
+    assert "missing.obj: cannot read: file not found" in err
+    assert "empty.obj: cannot read: no triangles found" in err
+    assert "garbage.obj: cannot read: no triangles found" in err
+    # The shape advice is irrelevant when the file could not be read at all.
+    assert "watertight" not in err and "--repair" not in err
+    assert "zero-size array" not in err
+
+
+def test_write_failure_is_reported_and_the_batch_continues(mesh_files, tmp_path, capsys):
+    good, coarse, _ = mesh_files
+    out_dir = tmp_path / "out"
+    (out_dir / "cyl_skeleton.cg").mkdir(parents=True)  # a folder where the file should go
+    code = main(["skeletonize", str(good), str(coarse), "--output-dir", str(out_dir), "-q"])
+    assert code == 1
+    assert "cyl.obj: failed: cannot write" in capsys.readouterr().err
+    assert (out_dir / "box_skeleton.cg").is_file()
+
+
+def test_unexpected_error_is_reported_and_the_batch_continues(
+    mesh_files, tmp_path, capsys, monkeypatch
+):
+    import pymcfs.skeleton
+
+    real = pymcfs.skeleton.skeletonize
+    calls = []
+
+    def flaky(mesh, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("solver blew up")
+        return real(mesh, **kw)
+
+    monkeypatch.setattr(pymcfs.skeleton, "skeletonize", flaky)
+    good, coarse, _ = mesh_files
+    out_dir = tmp_path / "out"
+    code = main(["skeletonize", str(good), str(coarse), "--output-dir", str(out_dir), "-q"])
+    assert code == 1
+    assert "cyl.obj: failed: RuntimeError: solver blew up" in capsys.readouterr().err
+    assert (out_dir / "box_skeleton.cg").is_file()
+
+
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_rejects_non_positive_max_iterations(mesh_files, capsys, value):
+    good, _, _ = mesh_files
+    with pytest.raises(SystemExit) as info:
+        main(["skeletonize", str(good), "--max-iterations", value])
+    assert info.value.code == 2
+    assert "--max-iterations" in capsys.readouterr().err
+    assert not good.with_name("cyl_skeleton.cg").exists()
+
+
+def test_status_line_says_when_a_fallback_was_used(mesh_files, capsys, monkeypatch):
+    import pymcfs.mcfs as mcfs
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(mcfs, "compute_voronoi_poles", boom)
+    good, _, _ = mesh_files
+    assert main(["skeletonize", str(good)]) == 0
+    assert "converged with a fallback" in capsys.readouterr().out

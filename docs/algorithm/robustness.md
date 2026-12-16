@@ -4,7 +4,11 @@
 
 - Prefer closed, manifold, watertight meshes
 - Use `load_and_repair` or `MeshManager.repair_mesh` when needed
-- No built-in coordinate normalization — skeletons remain in the input frame
+- No built-in coordinate normalization — skeletons remain in the input frame.
+  The numerical work is done relative to the mesh centre, so meshes far from
+  the origin give the same skeleton as the same mesh near it
+- Inside-out meshes are flipped on a copy; STL triangle soups are reconnected
+  at exactly identical corners
 - `min_edge_length` scales with bbox diagonal, so large-coordinate meshes work
   without hand-tuning a time step
 
@@ -20,9 +24,14 @@ On meshes far from the origin that flips many containment answers.
 (`points_inside_mesh`). Opt into Embree only with `fast_gating=True` and
 `pymcfs[embree]` on unit-ish meshes near the origin.
 
-Gating is typically the dominant cost per iteration (often ~60–80% of wall
-clock after other speedups). Prefer the default exact path unless you have
+Gating is typically the dominant cost per iteration (about 86% of the run time
+on a 12,000-vertex test mesh). Prefer the default exact path unless you have
 measured a safe Embree case.
+
+If the inside test fails, the targets it could not check get no medial pull
+(the same as a target outside the mesh), and the run warns and records a note
+in `Skeleton.notes`. If fewer than 10% of targets are inside, the run also
+warns: the skeleton is then likely wrong.
 
 ## Remesh growth abort
 
@@ -38,9 +47,10 @@ are 10–100×. If you hit the abort, lower `medial_weight` / medial ratio or us
 ## CHOLMOD conditioning
 
 Pinned tips use huge `attraction_weight`, so `AᵀA` looks nearly singular. The
-solve usually still succeeds; treat the warning as expected. Install
-`pymcfs[cholmod]` on Linux/WSL for faster SPD solves; set `use_cholmod=False`
-to force SuperLU.
+solve usually still succeeds; treat the warning as expected. CHOLMOD
+(`pymcfs[cholmod]`, Linux/macOS/WSL) is an optional speed-up for the SPD solve;
+set `use_cholmod=False` to force SuperLU. The solve is a small share of the run
+time (about 3% on a 12,000-vertex test mesh), so SuperLU loses little.
 
 ## Performance tips
 

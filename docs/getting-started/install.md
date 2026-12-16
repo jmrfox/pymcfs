@@ -47,6 +47,9 @@ Runtime dependencies: `numpy`, `scipy`, `trimesh`, `networkx`, `numba`, `rtree`.
 
 CHOLMOD makes the contraction solves faster on large meshes. It is optional:
 without it pymcfs falls back to SciPy's SuperLU solver with the same results.
+The solve is a small part of the run time (about 3% on a 12,000-vertex test
+mesh, where most time goes to the point-in-mesh test), so you lose little
+without it.
 It needs the SuiteSparse system library, so it is available on Linux, macOS and
 WSL but not on native Windows (where the `cholmod` extra is a no-op):
 
